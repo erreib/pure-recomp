@@ -1,0 +1,44 @@
+diff --git a/host/gpu/vulkan_renderer.cpp b/host/gpu/vulkan_renderer.cpp
+index ef4fcb8..cecb098 100644
+--- a/host/gpu/vulkan_renderer.cpp
++++ b/host/gpu/vulkan_renderer.cpp
+@@ -2367,6 +2367,9 @@ bool VulkanRenderer::initialize(const RendererConfig &config, std::string &error
+         error = "no Vulkan device found";
+         return false;
+     }
++    // The first discrete GPU, else the first device. <prefix>_GPU picks another for a test: `integrated`,
++    // `discrete`, a device's index in the enumeration, or part of its name (a laptop's integrated GPU tried on a
++    // desktop that has both). A choice that matches nothing keeps the default and says so.
+     impl.physical_device = devices.front();
+     for (VkPhysicalDevice candidate : devices) {
+         VkPhysicalDeviceProperties properties{};
+@@ -2376,6 +2379,29 @@ bool VulkanRenderer::initialize(const RendererConfig &config, std::string &error
+             break;
+         }
+     }
++    if (const char *wanted = portablekit::env("GPU"); wanted != nullptr && *wanted != '\0') {
++        const std::string choice = wanted;
++        bool matched = false;
++        for (std::size_t index = 0; index < devices.size() && !matched; ++index) {
++            VkPhysicalDeviceProperties properties{};
++            vkGetPhysicalDeviceProperties(devices[index], &properties);
++            const bool by_type =
++                (choice == "integrated" && properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ||
++                (choice == "discrete" && properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
++            const bool by_index = choice == std::to_string(index);
++            const bool by_name = std::string(properties.deviceName).find(choice) != std::string::npos;
++            if (by_type || by_index || by_name) {
++                impl.physical_device = devices[index];
++                matched = true;
++            }
++        }
++        if (!matched) std::cout << "[render] GPU '" << choice << "' matches no Vulkan device: the default\n";
++    }
++    {
++        VkPhysicalDeviceProperties properties{};
++        vkGetPhysicalDeviceProperties(impl.physical_device, &properties);
++        std::cout << "[render] device " << properties.deviceName << " (" << devices.size() << " found)\n";
++    }
+ 
+     std::uint32_t family_count = 0u;
+     vkGetPhysicalDeviceQueueFamilyProperties(impl.physical_device, &family_count, nullptr);
