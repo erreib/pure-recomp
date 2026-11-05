@@ -235,6 +235,11 @@ after a change that moves or renames a file, a tool or a patch.
   60 Hz the guest thread spends 9.7 ms a frame (game and shell 5.2, GE parse and decode 2.5, the backend 2.2);
   the game syncs its one list at the end of the frame, so the safe overlap is the backend's 2.2 ms, plus whatever
   stage 1's profile finds in the parse. The reporter is asked for the overlay's figures, then a test build.
+  On the rig's UHD 630 (2026-11-05, task 506's `PURE_GPU=integrated`) a missed vblank costs game time, not
+  frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. Briefed: [507](tasks/507-race-rate-fallback.md), the
+  race steps down to 59.94 or 29.97 Hz when the host misses its rate, and back up; [508](tasks/508-vulkan-crowd-space.md),
+  the crowd overflowing the Vulkan renderer's index space every frame (25 MiB of vertices a frame) and Auto capped
+  at 2x on an integrated GPU.
 - The shield effect at Display (GitHub issue 2, 2026-10-22): after a pickup the shell does not show, and after a
   wall contact it shows for the rest of the race, on every ship; Erik reproduced it on the Mac (2026-10-23) and it
   follows the Display rate row (Original behaves). Briefed as [107](tasks/107-shield-display-rate.md) (written as
