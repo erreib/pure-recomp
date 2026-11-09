@@ -1,0 +1,293 @@
+#!/bin/bash
+# The race rate fallback check (task 507, GitHub issues 1 and 4; docs/timing.md "The race rate fallback (task 507)"):
+# on a host that cannot hold the race's rate, src/profile/rate_fallback.cpp steps the race's vblank down (59.94 Hz to
+# 29.97 Hz at Original) so the race keeps real time, and back up when the host has room again.
+#   tools/rate_fallback_check.sh [--cost MS] [--out DIR]
+#   --cost  the simulated host's cost a race flip, PURE_TEST_FRAME_COST_MS (default COST): it must miss 59.94 Hz
+#           (16.68 ms a frame) and hold 29.97 (33.37 ms).
+#   --out   default out/rate_fallback_check; removed first.
+# Four Single Race cells of Vineta K through tools/campaign_sweep.py single_race vineta_k --no-damage (the follower
+# the shield check uses), headless (the Metal backend on macOS, the null one on Windows: purelib.port.BLIND), each
+# held to real time from flip PACED_FROM (before the race load, where the race backend appears, so the load, the
+# countdown and the race are paced; the menus before it run unpaced) with PURE_PERF=log and PURE_TRACE_RATE=1 (the
+# fallback's reading of each measured second, `[pure] race rate second N: speed ... real_ms=R t=T`), each in
+# <out>/<lane>/:
+#   none   no cost: PASS when no `[pure] race rate:` step line and the paced race's median speed is at least SPEED.
+#   cost   PURE_TEST_FRAME_COST_MS=COST: one step, 59.94 Hz -> 29.97 Hz, by race clock STEP_BY s (before the race
+#          clock runs counts), after it a median speed of at least SPEED and the game clock within CLOCK_PCT of real
+#          time (the race records' clock against the trace lines' real_ms, from SETTLE s after the step), no step up.
+#   off    PURE_TEST_FRAME_COST_MS=COST:OFF_FLIP (the cost ends at flip OFF_FLIP), with sound (--sound and
+#          PURE_TRACE_AUDIO=1: the audio sink's `resyncs=`): the step down as in `cost`, then one step up, 29.97 Hz ->
+#          59.94 Hz, within UP_WITHIN s of real time after the cost ends, and no other step; the race's resyncs (the
+#          `[audio]` lines after `[pure] paced from frame`) at most one a step.
+#   legacy PURE_RATE_FALLBACK=0 with the cost: the off line, no step, and a median speed under LEGACY_SPEED (today's
+#          slow motion).
+# Every lane: the step lines only in the race (after the race's `player object` line), and the sweep's outcome.
+# Physics against `none` (the brief's escalation figures, bounded here): the standing start's mean km/h about race
+# clock 0.5, 1.0 and 1.5 s within START_PCT, and the mean lap within LAP_PCT, in `cost` and `off`; `legacy`'s are
+# printed. Prints every figure, `rate_fallback_check: PASS ...` or `FAIL ...` last; exit 0 only on PASS (2 for a
+# usage error). Waits up to 600 s while another PureNative runs (one game at a time). About 3 minutes a lane.
+set -u
+cd "$(dirname "$0")/.."
+export PURE_ROOT="$PWD"
+. tools/env.sh
+. tools/lib.sh
+
+COST=22           # ms a race flip: misses 16.68 ms, holds 33.37 ms
+OFF_FLIP=6700     # lane off: the cost ends here (about 15 s into the race at 29.97 Hz)
+PACED_FROM=5650   # before the race load (the backend appears at about flip 5700 on this route)
+SPEED=0.97        # the median speed of a held race
+LEGACY_SPEED=0.70
+STEP_BY=3.0       # the step down by this race clock (s)
+SETTLE=2.0        # seconds after a step before the speed and the clock are measured
+CLOCK_PCT=0.03
+UP_WITHIN=10.0
+START_PCT=0.03
+LAP_PCT=0.10
+
+OUT=
+usage() {
+  echo "usage: tools/rate_fallback_check.sh [--cost MS] [--out DIR]"
+  exit 2
+}
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cost) [ $# -ge 2 ] || usage; COST=$2; shift 2 ;;
+    --out) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
+    -h|--help) usage ;;
+    *) echo "rate_fallback_check: unknown argument $1"; usage ;;
+  esac
+done
+OUT=${OUT:-out/rate_fallback_check}
+need_game
+unset PURE_DISPLAY_HZ PURE_DISPLAY_MARGIN PURE_TEST_FRAME_COST_MS PURE_RATE_FALLBACK PURE_SHELL PURE_GE_BACKEND
+BLIND=$(python3 -c 'import sys; sys.path.insert(0, "tools"); from purelib import port; print(*port.BLIND)')
+read -r B_SHELL B_BACKEND <<< "$BLIND"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+echo "rate_fallback_check: lanes none, cost ($COST ms), off (until flip $OFF_FLIP, with sound), legacy;" \
+  "$B_SHELL shell, $B_BACKEND backend, paced from flip $PACED_FROM, out $OUT"
+
+for lane in none cost off legacy; do
+  ENV=(PURE_SHELL=$B_SHELL PURE_GE_BACKEND=$B_BACKEND PURE_PACED_FROM=$PACED_FROM PURE_PERF=log PURE_TRACE_RATE=1)
+  ARGS=()
+  case $lane in
+    cost) ENV+=(PURE_TEST_FRAME_COST_MS=$COST) ;;
+    off) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$OFF_FLIP PURE_TRACE_AUDIO=1); ARGS=(--sound) ;;
+    legacy) ENV+=(PURE_TEST_FRAME_COST_MS=$COST PURE_RATE_FALLBACK=0) ;;
+  esac
+  wait_game rate_fallback_check || exit 2
+  t0=$SECONDS
+  env "${ENV[@]}" python3 tools/campaign_sweep.py single_race vineta_k --no-damage --out "$OUT/$lane" \
+    ${ARGS[@]+"${ARGS[@]}"} > "$OUT/$lane.stdout" 2>&1
+  rc=$?
+  echo "rate_fallback_check: lane $lane: campaign_sweep exit $rc, $((SECONDS - t0)) s," \
+    "log $OUT/$lane/single_race-vineta_k.log"
+done
+
+python3 - "$OUT" "$SPEED" "$LEGACY_SPEED" "$STEP_BY" "$SETTLE" "$CLOCK_PCT" "$UP_WITHIN" "$START_PCT" "$LAP_PCT" \
+  <<'EOF' | tee "$OUT/summary.txt"
+import os, re, statistics, sys
+
+sys.path.insert(0, "tools")
+from purelib import logs  # noqa: E402
+
+out = sys.argv[1]
+speed_min, legacy_max, step_by, settle, clock_pct, up_within, start_pct, lap_pct = (float(x) for x in sys.argv[2:10])
+CELL = "single_race-vineta_k"
+STEP_RE = re.compile(r"^\[pure\] race rate: ([\d.]+) Hz -> ([\d.]+) Hz \((.*)\) t=(\d+)")
+SECOND_RE = re.compile(r"^\[pure\] race rate second (\d+): speed ([\d.]+) .*?(, skipped)? real_ms=(\d+) t=(\d+)")
+COST_OFF_RE = re.compile(r"^\[pure\] test frame cost: off from flip (\d+) t=(\d+)")
+
+
+def read(lane):
+    """The lane's steps (from, to, why, t, the index of the second before), its measured seconds (speed, skipped,
+    real_ms, t), the ship lines (t, clock), the flip of the race's player object line, the steps before it, the cost's
+    end (t), the off line, the race's audio resyncs and the sweep's result with the start bins and laps."""
+    d = dict(steps=[], seconds=[], ships=[], player=None, early=0, cost_off=None, off_line=False, resyncs=[],
+             paced=False)
+    log = os.path.join(out, lane, CELL + ".log")
+    with open(log, errors="replace") as f:
+        for line in f:
+            if line.startswith(logs.PACED):
+                d["paced"] = True
+            m = STEP_RE.match(line)
+            if m:
+                d["steps"].append((float(m[1]), float(m[2]), m[3], int(m[4]), len(d["seconds"])))
+                if d["player"] is None:
+                    d["early"] += 1
+                continue
+            m = SECOND_RE.match(line)
+            if m:
+                d["seconds"].append((float(m[2]), bool(m[3]), int(m[4]), int(m[5])))
+                continue
+            m = logs.SHIP_T_RE.match(line)
+            if m and m[3] not in ("nan", ""):
+                d["ships"].append((int(m[2]), float(m[3])))
+                continue
+            m = logs.PLAYER_RE.search(line)
+            if m and d["player"] is None:
+                d["player"] = int(m[1])
+            m = COST_OFF_RE.match(line)
+            if m:
+                d["cost_off"] = int(m[2])
+            if line.startswith("[pure] race rate fallback: off"):
+                d["off_line"] = True
+            r = logs.audio_resyncs(line)
+            if r and d["paced"] and not logs.audio_restart(line):
+                d["resyncs"].append(r)
+    d["cell"] = logs.race_cell(os.path.join(out, lane + ".stdout"), os.path.join(out, lane), CELL)
+    return d
+
+
+def clock_at(ships, t):
+    """The race clock at virtual time t, from the ship lines (the last at or before t), or None."""
+    best = None
+    for st, c in ships:
+        if st > t:
+            break
+        best = c
+    return best
+
+
+def real_at(seconds, t):
+    """Real ms at virtual time t, interpolated between the measured seconds' (t, real_ms), or None."""
+    pts = [(s[3], s[2]) for s in seconds]
+    for (t0, r0), (t1, r1) in zip(pts, pts[1:]):
+        if t0 <= t <= t1 and t1 > t0:
+            return r0 + (r1 - r0) * (t - t0) / (t1 - t0)
+    return None
+
+
+def med(xs):
+    xs = list(xs)
+    return statistics.median(xs) if xs else None
+
+
+def pct(x):
+    return f"{100 * x:.1f}%" if x is not None else "-"
+
+
+def fmt(x, n=2):
+    return f"{x:.{n}f}" if x is not None else "-"
+
+
+def race_seconds(d, after_t=None, before_t=None):
+    """The measured seconds of the race (not skipped, after the race clock started), within the bounds."""
+    start = next((st for st, c in d["ships"] if c > 0.0), None)
+    return [s for s in d["seconds"] if not s[1] and start is not None and s[3] > start
+            and (after_t is None or s[3] > after_t) and (before_t is None or s[3] <= before_t)]
+
+
+def clock_ratio(d, after_t, before_t=None):
+    """The race clock's advance over real time (from the measured seconds' real_ms) between after_t and before_t."""
+    secs = [s for s in d["seconds"] if s[3] > after_t and (before_t is None or s[3] <= before_t)]
+    secs = [s for s in secs if clock_at(d["ships"], s[3]) is not None and clock_at(d["ships"], s[3]) > 0.0]
+    if len(secs) < 5:
+        return None, 0.0
+    a, b = secs[0], secs[-1]
+    real = (b[2] - a[2]) / 1000.0
+    return (clock_at(d["ships"], b[3]) - clock_at(d["ships"], a[3])) / real, real
+
+
+lanes = {lane: read(lane) for lane in ("none", "cost", "off", "legacy")}
+fails = []
+base = lanes["none"]["cell"]
+base_lap = statistics.mean(base["times"]) if base["times"] else None
+for lane, d in lanes.items():
+    cell = d["cell"]
+    lap = statistics.mean(cell["times"]) if cell["times"] else None
+    sp = med(s[0] for s in race_seconds(d))
+    print(f"lane {lane}: the sweep {cell['outcome'] or 'gave no outcome'}, laps {cell['laps']} "
+          f"({', '.join(fmt(t) for t in cell['times']) or '-'}; mean {fmt(lap)} s), contacts {cell['contacts']}; "
+          f"start {' / '.join(fmt(b, 1) for b in cell['bins'])} km/h; race speed median {pct(sp)} over "
+          f"{len(race_seconds(d))} s; steps {len(d['steps'])}")
+    for f_, t_, why, t, _ in d["steps"]:
+        print(f"  step {f_:.2f} Hz -> {t_:.2f} Hz ({why}) at t={t}, race clock {fmt(clock_at(d['ships'], t))} s")
+    if d["early"]:
+        fails.append(f"{lane}: {d['early']} step line(s) before the race's player object line (the frontend)")
+    if not cell["outcome"] or not cell["outcome"].startswith("PASS"):
+        fails.append(f"{lane}: the sweep {cell['outcome'] or 'gave no outcome'}")
+    if lane in ("cost", "off") and base_lap and lap:
+        for c, b0, b1 in zip(logs.START_CENTRES[:3], base["bins"], cell["bins"]):
+            if b0 is None or b1 is None or abs(b1 - b0) > start_pct * b0:
+                fails.append(f"{lane}: the start at {c} s {fmt(b1, 1)} km/h against none's {fmt(b0, 1)} "
+                             f"(not within {start_pct:.0%}): ESCALATE")
+        if abs(lap - base_lap) > lap_pct * base_lap:
+            fails.append(f"{lane}: mean lap {lap:.2f} s against none's {base_lap:.2f} (not within {lap_pct:.0%}): "
+                         f"ESCALATE")
+        print(f"  against none: start {' / '.join(pct((b1 - b0) / b0) if b0 and b1 else '-' for b0, b1 in zip(base['bins'][:3], cell['bins'][:3]))}, "
+              f"mean lap {pct((lap - base_lap) / base_lap)}")
+
+d = lanes["none"]
+sp = med(s[0] for s in race_seconds(d))
+if d["steps"]:
+    fails.append(f"none: {len(d['steps'])} step(s) with no cost")
+if sp is None or sp < speed_min:
+    fails.append(f"none: race speed median {pct(sp)} (under {speed_min:.0%})")
+
+for lane in ("cost", "off"):
+    d = lanes[lane]
+    downs = [s for s in d["steps"] if s[1] < s[0]]
+    ups = [s for s in d["steps"] if s[1] > s[0]]
+    if not downs or abs(downs[0][0] - 59.94) > 0.01 or abs(downs[0][1] - 29.97) > 0.01:
+        fails.append(f"{lane}: no step 59.94 Hz -> 29.97 Hz")
+        continue
+    down_t = downs[0][3]
+    at = clock_at(d["ships"], down_t)
+    if at is not None and at > step_by:
+        fails.append(f"{lane}: the step down at race clock {at:.2f} s (after {step_by:g} s)")
+    after_t = None
+    real_down = real_at(d["seconds"], down_t)
+    for s in d["seconds"]:
+        if real_down is not None and s[3] > down_t and s[2] - real_down >= settle * 1000:
+            after_t = s[3]
+            break
+    end_t = d["cost_off"] if lane == "off" else None
+    sp = med(s[0] for s in race_seconds(d, after_t, end_t))
+    ratio, span = clock_ratio(d, after_t, end_t) if after_t is not None else (None, 0.0)
+    print(f"  {lane}: the step down at race clock {fmt(at)} s; after it (from {settle:g} s on) speed median {pct(sp)}, "
+          f"the race clock {fmt(ratio, 4)} s a real second over {span:.1f} s")
+    if sp is None or sp < speed_min:
+        fails.append(f"{lane}: speed median {pct(sp)} after the step (under {speed_min:.0%})")
+    if ratio is None or abs(ratio - 1.0) > clock_pct:
+        fails.append(f"{lane}: the race clock {fmt(ratio, 4)} s a real second after the step (not 1 +-{clock_pct:.0%})")
+    if lane == "cost":
+        if len(d["steps"]) != 1:
+            fails.append(f"cost: {len(d['steps'])} steps (one expected)")
+    else:
+        if len(downs) != 1 or len(ups) != 1 or abs(ups[0][1] - 59.94) > 0.01:
+            fails.append(f"off: {len(downs)} down and {len(ups)} up (one 59.94 -> 29.97 and one back expected)")
+        elif d["cost_off"] is None:
+            fails.append("off: the cost never ended")
+        else:
+            ro, ru = real_at(d["seconds"], d["cost_off"]), real_at(d["seconds"], ups[0][3])
+            took = (ru - ro) / 1000.0 if ro is not None and ru is not None else None
+            print(f"  off: the cost ended at race clock {fmt(clock_at(d['ships'], d['cost_off']))} s, the step up "
+                  f"{fmt(took, 1)} s of real time later")
+            if took is None or took > up_within:
+                fails.append(f"off: the step up {fmt(took, 1)} s after the cost ended (over {up_within:g} s)")
+        total = sum(k for _, k in d["resyncs"])
+        print(f"  off: the race's audio resyncs {total} ({', '.join(f'{s}s x{k}' for s, k in d['resyncs'] if k) or 'none'})"
+              f" over {len(d['steps'])} steps")
+        if not d["resyncs"]:
+            fails.append("off: no [audio] lines in the race (PURE_TRACE_AUDIO=1 with --sound)")
+        elif total > len(d["steps"]):
+            fails.append(f"off: {total} audio resyncs over {len(d['steps'])} steps (at most one a step): ESCALATE")
+
+d = lanes["legacy"]
+sp = med(s[0] for s in race_seconds(d))
+print(f"  legacy: race speed median {pct(sp)}; off line {'yes' if d['off_line'] else 'no'}")
+if d["steps"] or not d["off_line"]:
+    fails.append(f"legacy: {len(d['steps'])} steps, the off line {'printed' if d['off_line'] else 'missing'}")
+if sp is None or sp >= legacy_max:
+    fails.append(f"legacy: race speed median {pct(sp)} (not under {legacy_max:.0%})")
+
+if len(fails) > 10:
+    fails = fails[:10] + [f"and {len(fails) - 10} more"]
+print(f"rate_fallback_check: {'FAIL' if fails else 'PASS'}{' (' + '; '.join(fails) + ')' if fails else ''}")
+EOF
+grep -q '^rate_fallback_check: PASS' "$OUT/summary.txt"
+exit $?

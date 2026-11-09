@@ -2,7 +2,6 @@
 #include "rate_fallback.hpp"
 
 #include "../helpers.hpp"
-#include "kernel/fast_loading.hpp"
 #include "kernel/kernel.hpp"
 #include "perf/frame_stats.hpp"
 
@@ -116,11 +115,6 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
                   << std::setprecision(6) << "\n";
     }
     if (m.second <= s.skip_until) return;
-    if (fast_loading::active()) {  // a load running fast measures the load, not the race
-        s.low = s.room = 0;
-        s.low_speed = s.room_busy = 0.0;
-        return;
-    }
     if (m.speed < kDownSpeed) {
         s.room = 0;
         s.room_busy = 0.0;
@@ -170,6 +164,15 @@ void frame(bool race, bool two_vblanks, std::uint64_t full_period) {
         s.race = true;
         s.seen = m.second;
         s.skip_until = m.second + kSkipAtRace;
+    }
+    // Only a second held to real time throughout measures the host: unpaced (a headless run before PURE_PACED_FROM,
+    // the Game speed setting's Unthrottled) the clock jumps to the next event, and a load running fast
+    // (kernel/fast_loading.hpp) runs ahead of it; real_time_of() is empty in both. Such a second, and the one that
+    // straddles its end, is not counted.
+    if (!kernel().real_time_of(kernel().now_us())) {
+        s.skip_until = std::max(s.skip_until, s.seen + 1u);
+        s.low = s.room = 0;
+        s.low_speed = s.room_busy = 0.0;
     }
     // A race at 30 fps by the game's own lock is not halved again: a level under the floor goes back up to it.
     if (s.level == Level::Half && two_vblanks) step(s, Level::Psp, full_period, "the game's own 30 fps");
