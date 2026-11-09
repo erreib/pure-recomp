@@ -208,9 +208,17 @@ after a change that moves or renames a file, a tool or a patch.
 - Offering the upstream candidates (docs/upstream.md): on hold until more is known (the audit, Erik's call).
 - The 100 Hz race at the Display rate: drop vblanks or slow down (a pacer design for docs/decisions.md).
 - D-012's own save format when the expanded version starts.
+- The screen for task 511's matrix (about 40 minutes of window runs on both GPUs), and the window checks of 509
+  (a stall's `[stall]` lines and the close button) and 510 (a release build's log from Explorer).
 
 ## Next
 
+- The performance audit (2026-11-09, Erik's go): numbers first, then a code read only where they point. Briefed:
+  [510](tasks/510-release-log-file.md), the release writes its log (`PureNative.log` and the previous run's) to the
+  data folder with a host and display banner and the `[perf]` line every second, so a report comes with figures;
+  [511](tasks/511-slow-host-matrix.md), the rig's slow-host matrix (both GPUs, scales 1x to 6x, window and fullscreen,
+  Original and Display, a 240 Hz cell), a table and the briefs it points to; needs Erik's screen for about 40 minutes.
+  Task 507 (the race rate fallback) dispatched the same day. Task 506 (`PURE_GPU`) merged, its patch renumbered 0036.
 - Merged 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
   0035-stall-watchdog (upstream fe86456 and 56cb885; the stalled pump through our shell seam): `[stall]` lines with
   every guest thread's state after five seconds without a frame (`PURE_STALL_WATCHDOG=0|N`), the window's close

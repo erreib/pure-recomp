@@ -1,0 +1,115 @@
+# 510: The release writes its log to the data folder
+
+Milestone: weak machines and the public release's reports (the audit's step 1) | Branch: task/510-release-log-file from batch/m2 | Status: OPEN
+
+## Goal
+Every performance report so far (GitHub issues 1 and 4, two ROG Ally comments) came without numbers, and the method
+that found the two measured causes (tasks 505 to 508) was numbers. The release cannot give any: on Windows it is
+built with the windows subsystem (CMakeLists.txt, `WIN32_EXECUTABLE` under `PORTABLEKIT_RELEASE`, task 061), so a
+program started from Explorer has no console and everything it prints is lost; the macOS app started from Finder is
+the same. A player can only read the Performance overlay (F3) off the screen. PortableKit's Android app already
+solves this for phones: `redirect_output` in vendor/portablekit/host/platform/android_app.cpp reopens stdout
+(line-buffered) and stderr (unbuffered) on `<app_name>.log` in the app's storage, keeping the previous run's as
+`<app_name>-previous.log` for a crash report. When this task is done the desktop release does the same into the data
+folder the Esc menu already opens (System tab, "Open the data folder"; `%APPDATA%\pure-recomp\PureNative\` on
+Windows, SDL's preference folder, or `PURE_DATA_DIR`), the log opens with one line that says what the machine is, and
+the per-second `[perf]` line is in it whether or not the player turned the overlay on. A report then comes with the
+GPU, the display's refresh, the scale, the present mode and a `[perf]` line for every second played.
+
+## Read first
+- vendor/portablekit/host/platform/android_app.cpp, `redirect_output` (read only: the pattern to copy; no vendor
+  change for the redirect itself).
+- src/host/pure_main.cpp (ours, whole: 70 lines; the entry point, where the redirect goes before `portablekit_main`).
+- CMakeLists.txt lines 58 to 68 (the windows subsystem in a release; `PURE_MODELS` shows how a release-only define
+  reaches pure_main.cpp).
+- vendor/portablekit/host/settings/settings.cpp, the `video.performance` entry (`PERF`: `1` the overlay and the log,
+  `log` the log only; an environment value locks the row, so the release must not set `PURE_PERF`), and
+  vendor/portablekit/host/perf/frame_stats.cpp, `print(const Summary &)` and its caller (where the `[perf]` line is
+  printed and what gates it); how the data directory is found (grep `PrefPath` or `DATA_DIR` under
+  vendor/portablekit/host/).
+- docs/developing.md, the run-control rows' format; docs/release.md, "Windows" (what the bundle holds, the eight
+  checks) and the data directory paragraph; README.md, "Known issues" and "FAQ" (where a "reporting a problem"
+  paragraph goes).
+- tools/stall_watchdog_check.sh (task 509, merged 2026-11-09): the shape of a small headless check with lanes.
+
+## Deliverable
+1. **The redirect**, in src/host/pure_main.cpp, before `portablekit_main`: when the program has no console or
+   terminal to print to (Windows: the standard output handle is absent or invalid, which is the windows-subsystem
+   release started from Explorer; macOS: stdout is not a terminal and is /dev/null, which is the app started from
+   Finder; a developer build run from a shell or a tool's pty is never redirected), stdout and stderr go to
+   `<data dir>/PureNative.log`, the previous run's renamed to `PureNative-previous.log` first, with the Android
+   code's buffering (stdout line-buffered, stderr unbuffered, so a crash loses nothing). `PURE_LOG_FILE=PATH` forces
+   the redirect to PATH in any build (the check's lane; the `-previous` rename applies there too), `PURE_LOG_FILE=0`
+   disables it. The data directory is found the way the framework finds it (`PURE_DATA_DIR`, else SDL's preference
+   folder); if that needs code the framework does not expose before `portablekit_main` runs, compute it the same way
+   in pure_main.cpp (SDL_GetPrefPath with the framework's organisation and app names) and say so in Result.
+2. **The `[perf]` line in the log** regardless of the overlay row: a small vendor patch (`tools/patches.sh export
+   0037-perf-log-switch`, its row in patches/README.md) adding `<PREFIX>_PERF_LOG=1`, read once in frame_stats.cpp:
+   the per-second `[perf]` line is printed when it is set even with `video.performance` Off (the overlay keeps
+   following the row; the row is not locked, since this is not `PERF`). pure_main.cpp sets `PURE_PERF_LOG=1` (with
+   its `set_default`, so an explicit value wins) whenever it redirects to a file. One line a second is the cost.
+3. **The banner**: the first lines of every run (every build, not only redirected ones), `[pure] host: <OS and
+   version>, <CPU name or core count>, <memory GB>` and, once the window exists, `[pure] display: WxH at R Hz,
+   fullscreen|window WxH, scale S (target WxH)`, from what the shell and SDL already know (SDL_GetCurrentDisplayMode,
+   the window's flags; the Vulkan renderer's `[render] device NAME (N found)` of patch 0036-gpu-choice and
+   `Renderer: Vulkan on ...` lines already name the GPU and the target, so do not repeat those: the banner adds
+   what is missing). Add the program's version (the one `packaging/windows/pure.rc` and the bundle carry; find how
+   the build exposes it, `PROJECT_VERSION` or a define, and pass it to pure_main.cpp if it does not yet) to the
+   host line. If the display line needs the shell's window and our profile cannot reach it without a vendor change,
+   print it from the profile's first flip through SDL's own calls (SDL_GetDisplays, the primary display), and say so.
+4. **The check**, `tools/log_file_check.sh`: headless, the frontend route, three lanes, PASS or FAIL each and
+   overall: (a) `PURE_LOG_FILE=out/log_file_check/run.log`: the file exists, its first lines hold the `[pure] host:`
+   line, it holds the `[pure] sixty fps` and `[pure] display rate` lines the run prints, and `[perf]` lines (if the
+   headless shell prints none even with `PURE_PERF_LOG=1`, say so and check the switch under `PURE_PERF=log`'s
+   path instead, or with a 2 s window run only if the brief's session books the screen: otherwise list it); run it
+   twice: `run-previous.log` exists after the second and holds the first run's banner; (b) `PURE_LOG_FILE=0` with
+   stdout to a pipe: no file is made; (c) no switch, stdout a pty (run_boot's): no file is made and the log reaches
+   stdout as today. Rows for the check in docs/developing.md (tools table) and docs/verification.md.
+5. **Docs**: docs/developing.md rows for `PURE_LOG_FILE` and `PURE_PERF_LOG`; README.md, a short "Reporting a
+   problem" paragraph under Known issues or the FAQ (the log and the previous log in the data folder, the System
+   tab's button opens it, what to attach to an issue: the log and the F3 line); docs/release.md's data directory
+   paragraph gains the two log files; docs/status.md's Next bullet for 510.
+
+## Acceptance criteria
+- [ ] `tools/log_file_check.sh` PASS on all three lanes.
+- [ ] A developer build run from Git Bash or under tools/run_boot.py prints to stdout exactly as before (the headless
+      suite's first scene, or `tools/frame_regress.sh` if cheap, unchanged).
+- [ ] The banner's host and display lines appear in a run's first lines; the display line names the refresh.
+- [ ] `tools/patches.sh check` reproduces vendor/portablekit with 0037 last; `python3 tools/docs_check.py` PASS.
+- [ ] No vendor change beyond patch 0037; no change to the Esc menu.
+
+## Verify
+`tools/patches.sh check && tools/log_file_check.sh && python3 tools/docs_check.py`
+
+## May touch
+- src/host/pure_main.cpp, CMakeLists.txt (a version define for pure_main.cpp only)
+- vendor/portablekit/host/perf/frame_stats.cpp through the patch series only (`tools/patches.sh export 0037-...`);
+  patches/, patches/README.md
+- src/profile/ only if the display line must come from the profile's first flip (say so)
+- tools/log_file_check.sh (new)
+- README.md (the one paragraph), docs/developing.md, docs/verification.md, docs/release.md (the data directory
+  paragraph), docs/status.md (the 510 bullet), this file
+
+## Must not touch
+- vendor/ outside frame_stats.cpp, include/psprecomp/, generated/, the Esc menu, tools/bundle*.sh, everything not
+  listed above
+
+## Window checks for Result (not run by the worker)
+- A release build (`tools/build.sh release`, the planning session's or Erik's: a full rebuild) started from Explorer:
+  `%APPDATA%\pure-recomp\PureNative\PureNative.log` written, the banner first, `[perf]` lines once a second in a
+  race with the overlay off, `PureNative-previous.log` after a second start.
+- The same on the Mac from Finder (the app bundle), the log in `~/Library/Application Support/pure-recomp/PureNative/`.
+
+## Estimated turns
+45
+
+## Escalate when
+The redirect needs the data directory before SDL is initialised and the framework's way of finding it cannot be
+reproduced in pure_main.cpp (then report what it needs); the `[perf]` line's gate lives somewhere a 20-line patch
+cannot reach; the version is not available to the build in any form.
+
+## Result
+(worker fills) Status: | Changed: | Verify output (last 20 lines): | Open questions:
+
+## Review
+(Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
