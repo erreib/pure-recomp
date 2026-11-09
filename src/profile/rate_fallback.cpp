@@ -1,0 +1,184 @@
+// The race rate fallback (rate_fallback.hpp says what and why; docs/timing.md "The race rate fallback (task 507)").
+#include "rate_fallback.hpp"
+
+#include "../helpers.hpp"
+#include "kernel/fast_loading.hpp"
+#include "kernel/kernel.hpp"
+#include "perf/frame_stats.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+namespace portablekit::rate_fallback {
+namespace {
+
+// The decision's signal is the measured second's speed (emulated time over real time): the pacer holds a host that
+// keeps up at 100%, and turns every frame a slow host misses into lost game time, so the speed reads the loss
+// directly whatever its cause (the CPU, the GPU, a refresh missed under FIFO). The pacer's dropped debt says the same
+// thing a tenth of a second at a time, but the kernel keeps it to itself (vendor/ is not changed here).
+constexpr double kDownSpeed = 0.95;  // a second under this is a second the host missed the race's rate
+constexpr int kDownSeconds = 2;      // in a row, to step down
+// The step back up asks for more: the host's busy time a frame within this share of the next rate up's frame, for
+// this many measured seconds in a row, at full speed. The difference is the hysteresis.
+constexpr double kUpRoom = 0.75;
+constexpr int kUpSeconds = 5;
+// The measured seconds skipped after the race backend appears (the load's end and the countdown's start) and after
+// a step (a second that straddles it measures neither rate).
+constexpr std::uint64_t kSkipAtRace = 2u, kSkipAtStep = 1u;
+constexpr std::uint64_t kHalfPeriodUs = 2u * kVBlankPeriodUs;  // 29.97 Hz: two of the PSP's vblanks
+
+enum class Level { Full, Psp, Half };
+
+struct State {
+    bool race = false;
+    Level level = Level::Full;
+    std::uint64_t seen = 0u;        // the last summary read (Summary::second)
+    std::uint64_t skip_until = 0u;  // summaries up to this one are not counted
+    int low = 0, room = 0;          // consecutive seconds under kDownSpeed, and with room for the rate up
+    double low_speed = 0.0, room_busy = 0.0;
+};
+
+[[nodiscard]] bool enabled() {
+    static const bool on = [] {
+        const bool v = pure::env_on("RATE_FALLBACK", true);
+        if (!v) std::cout << "[pure] race rate fallback: off (PURE_RATE_FALLBACK=0)\n";
+        return v;
+    }();
+    return on;
+}
+
+[[nodiscard]] bool tracing() {
+    static const bool on = pure::env_on("TRACE_RATE");
+    return on;
+}
+
+// The period of a level: Full is E8's (the display's or the PSP's), Psp the PSP's, Half two of the PSP's.
+[[nodiscard]] std::uint64_t period_of(Level level, std::uint64_t full) {
+    switch (level) {
+    case Level::Full: return full;
+    case Level::Psp: return kVBlankPeriodUs;
+    case Level::Half: return kHalfPeriodUs;
+    }
+    return full;
+}
+
+// The next level down, or the same when there is none: Psp only below a display's rate faster than the PSP's, and
+// nothing that makes the game's frame longer than two of the PSP's vblanks (the floor of 29.97 Hz).
+[[nodiscard]] Level down(Level level, std::uint64_t full, bool two_vblanks) {
+    const std::uint64_t floor = two_vblanks ? kVBlankPeriodUs : kHalfPeriodUs;
+    Level next = level;
+    if (level == Level::Full) next = full < kVBlankPeriodUs ? Level::Psp : Level::Half;
+    else if (level == Level::Psp) next = Level::Half;
+    const std::uint64_t period = period_of(next, full);
+    return period <= floor && period > period_of(level, full) ? next : level;
+}
+
+[[nodiscard]] Level up(Level level, std::uint64_t full) {
+    if (level == Level::Half) return full < kVBlankPeriodUs ? Level::Psp : Level::Full;
+    return Level::Full;
+}
+
+[[nodiscard]] std::string hz(std::uint64_t period) {
+    std::ostringstream s;
+    s << std::fixed << std::setprecision(2) << 1e6 / static_cast<double>(period) << " Hz";
+    return s.str();
+}
+
+void step(State &s, Level to, std::uint64_t full, const std::string &why) {
+    std::cout << "[pure] race rate: " << hz(period_of(s.level, full)) << " -> " << hz(period_of(to, full)) << " ("
+              << why << ") t=" << kernel().now_us() << "\n";
+    s.level = to;
+    s.low = s.room = 0;
+    s.low_speed = s.room_busy = 0.0;
+    s.skip_until = s.seen + kSkipAtStep;
+}
+
+// A new measured second in a race: counts it towards a step down or up.
+void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t full) {
+    const double cpu = m.guest_ms + m.render_ms;
+    const double busy = m.gpu_valid ? std::max(cpu, m.gpu_avg_ms) : cpu;
+    if (tracing()) {
+        static const auto start = std::chrono::steady_clock::now();
+        const double real_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        std::cout << "[pure] race rate second " << m.second << ": speed " << std::fixed << std::setprecision(3)
+                  << m.speed << " game " << std::setprecision(2) << m.game_fps << " busy " << busy << " ms (guest "
+                  << m.guest_ms << " render " << m.render_ms << " gpu " << (m.gpu_valid ? m.gpu_avg_ms : -1.0)
+                  << ") wait " << m.wait_ms << " pacing " << m.pacing_ms << ", "
+                  << hz(kernel().vblank_period_us()) << (m.second <= s.skip_until ? ", skipped" : "")
+                  << " real_ms=" << std::llround(real_ms) << " t=" << kernel().now_us() << std::defaultfloat
+                  << std::setprecision(6) << "\n";
+    }
+    if (m.second <= s.skip_until) return;
+    if (fast_loading::active()) {  // a load running fast measures the load, not the race
+        s.low = s.room = 0;
+        s.low_speed = s.room_busy = 0.0;
+        return;
+    }
+    if (m.speed < kDownSpeed) {
+        s.room = 0;
+        s.room_busy = 0.0;
+        s.low_speed += m.speed;
+        if (++s.low >= kDownSeconds) {
+            const Level to = down(s.level, full, two_vblanks);
+            if (to != s.level) {
+                std::ostringstream why;
+                why << "speed " << std::lround(100.0 * s.low_speed / s.low) << "% over " << s.low << " s";
+                step(s, to, full, why.str());
+            }
+        }
+        return;
+    }
+    s.low = 0;
+    s.low_speed = 0.0;
+    if (s.level == Level::Full) return;
+    const Level to = up(s.level, full);
+    const double budget_ms = static_cast<double>(period_of(to, full)) * (two_vblanks ? 2.0 : 1.0) / 1000.0;
+    if (busy > kUpRoom * budget_ms) {
+        s.room = 0;
+        s.room_busy = 0.0;
+        return;
+    }
+    s.room_busy += busy;
+    if (++s.room >= kUpSeconds) {
+        std::ostringstream why;
+        why << "busy " << std::fixed << std::setprecision(1) << s.room_busy / s.room << " ms a frame over " << s.room
+            << " s";
+        step(s, to, full, why.str());
+    }
+}
+
+} // namespace
+
+void frame(bool race, bool two_vblanks, std::uint64_t full_period) {
+    static State s;
+    if (!race || !enabled()) {
+        if (s.race) {  // the race ended: E8's period again (display_rate sets it only when its own state changes)
+            s = State{};
+            kernel().set_vblank_period_us(full_period);
+        }
+        return;
+    }
+    const perf::Summary &m = perf::last_second();
+    if (!s.race) {
+        s.race = true;
+        s.seen = m.second;
+        s.skip_until = m.second + kSkipAtRace;
+    }
+    // A race at 30 fps by the game's own lock is not halved again: a level under the floor goes back up to it.
+    if (s.level == Level::Half && two_vblanks) step(s, Level::Psp, full_period, "the game's own 30 fps");
+    if (m.valid && m.second != s.seen) {
+        s.seen = m.second;
+        measure(s, m, two_vblanks, full_period);
+    }
+    const std::uint64_t period = period_of(s.level, full_period);
+    if (kernel().vblank_period_us() != period) kernel().set_vblank_period_us(period);
+}
+
+} // namespace portablekit::rate_fallback

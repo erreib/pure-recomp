@@ -1,0 +1,25 @@
+// The race rate fallback (task 507, GitHub issues 1 and 4; docs/timing.md "The race rate fallback (task 507)"). On a
+// host that cannot finish the race's frames in time the kernel's pacer drops the debt (Kernel::pace_to_real_time:
+// more than 100 ms behind, it starts again from the moment), so every frame missed is game time lost: the race and its
+// sound run in slow motion. The race integrates measured dt (docs/timing.md, "The game's clock in a race"), so a
+// lower vblank rate keeps it at real time with fewer frames. In a race (E8's gate, the race backend lives), when the
+// measured seconds (perf::last_second()) say the game runs under kDownSpeed of real time for kDownSeconds in a row,
+// the race's vblank period steps down: from the display's rate (E8's Display) to the PSP's 59.94 Hz, from 59.94 Hz to
+// 29.97 Hz (two of the PSP's vblanks); and when the host's busy time a frame (guest plus render, or the GPU's if
+// longer) fits kUpRoom of the next rate up's frame for kUpSeconds in a row, it steps back up. Nothing below a game
+// frame of 29.97 Hz: a race at 30 fps by the game's own lock (+0x116c 0, two vblanks a frame) steps only from the
+// display's rate to the PSP's. Outside a race the period is E8's. PURE_RATE_FALLBACK=0 turns it off;
+// PURE_TRACE_RATE=1 prints the measured seconds it reads in a race.
+#pragma once
+
+#include <cstdint>
+
+namespace portablekit::rate_fallback {
+
+// From the end-of-frame routine's GE sync (enhancements.cpp), after E8, E4 and E6: `race` whether the race backend
+// lives, `two_vblanks` whether the game's frame waits two vblanks (+0x116c 0), `full_period` E8's period (the
+// display's in a race at Display, the PSP's otherwise). Sets the kernel's vblank period when the fallback's differs
+// from the kernel's, and prints a line a step.
+void frame(bool race, bool two_vblanks, std::uint64_t full_period);
+
+} // namespace portablekit::rate_fallback
