@@ -134,7 +134,129 @@ the race's physics beyond what E8 measured at 120 (the standing start to 1.5 s m
 10% off in the check's lanes: then report the figures and stop); the sound resyncs more than once a step.
 
 ## Result
-(worker fills) Status: | Changed: | Verify output (last 20 lines): | Open questions:
+**Status: PARTIAL.** The fallback works in the lanes: it steps down, holds real time, steps back up, and the frontend
+never steps. Verify FAILs on all three tools, each for a reason recorded below. None of the reasons is the
+fallback misbehaving, but three of them need a decision or a file outside "May touch". The run was on the Windows
+machine (Git Bash), headless.
+
+**Changed:** `src/profile/rate_fallback.{hpp,cpp}` (new), `src/profile/enhancements.{hpp,cpp}` (`display_rate`
+returns its period; the fallback runs after E4/E6 in the GE-sync wrap; `race_running()` exposed),
+`src/profile/test_hooks.cpp` (`PURE_TEST_FRAME_COST_MS=N[:FLIP]`), `CMakeLists.txt` (source list),
+`tools/rate_fallback_check.sh` (new), `docs/timing.md` (section "The race rate fallback (task 507)"),
+`docs/developing.md` (rows `PURE_RATE_FALLBACK`, `PURE_TRACE_RATE`, `PURE_TEST_FRAME_COST_MS`), `docs/status.md`
+(the weak-machines bullet).
+
+**The signal and the rule.** The signal is the measured second's `speed` from `perf::last_second()`. Headless runs
+compute it too, because every flip closes a frame. The pacer's dropped debt would be more direct, but the kernel does
+not expose it, and `speed` reads the same loss whatever causes it. A second counts only while it is held to real time
+(`Kernel::real_time_of(now)` non-empty). It does not count when the run is unpaced, at Unthrottled, during a fast
+load, in the race's first two seconds, or in the second after a step. Two counted seconds under 95% step the period
+down: Display goes to 59.94 Hz, then 59.94 goes to 29.97 Hz (33366 us). Five seconds at speed whose busy time is under
+75% of the next rate up's frame step it back up. Busy time is guest plus render, or GPU time if larger. The floor is
+a game frame of 29.97 Hz: when `+0x116c` is 0 (two vblanks a frame), the lowest period is the PSP's. No step was added
+between 240 Hz and 59.94 Hz, because nothing measures that range. `shield_step.cpp` needed no change: at 59.94 Hz and
+at 29.97 Hz it is not "faster than the PSP", so it hands over the real dt.
+
+**Figures** (`out/rate_fallback_check/`, 2026-11-09, 22 ms cost, paced from flip 5650):
+
+| Lane | Steps | Speed after | Race clock per real second | Result |
+|---|---|---|---|---|
+| none | 0 | median 99.8% over 213 s | n/a | passes |
+| cost | 59.94 to 29.97 Hz at 67% over 2 s | median 100.0% over 216 s | 1.0001 (recomputed lap by lap) | the check printed 0.0848 |
+| off | 59.94 to 29.97 Hz at 55%; back up 5.8 s after the cost ended (busy 7.1 ms) | median 99.9% | 0.9998 | one down, one up |
+| legacy | 0, off line printed | `[perf]` median 53% | n/a | the check read no seconds |
+
+- Both step-downs happened before the race clock started (race clock 0.00 s). The race load's paced countdown is
+  the first measured stretch.
+- The check failed on two parsing bugs, both fixed in commit "Read the race clock per lap..." after the run, and not
+  re-run:
+  - the race records' clock restarts each lap, so the whole-race ratio read 0.0848;
+  - with the fallback off, no trace lines print, so legacy read no seconds.
+  The 1.0001, 0.9998 and 53% figures above were recomputed by hand from the same logs.
+- The off lane read "4 laps": the lap counter carries a finish bit. The bound is now at least 3.
+
+**Why each Verify part fails:**
+1. **`rate_fallback_check`, the sound** (the brief's escalation condition, so it is reported here, not tuned). With
+   `--sound` headless on this machine, the sink snaps its producers about 10 times a second (`resynced=25600` each
+   second):
+   - in the unpaced menus (audio seconds 1 to 2 and 181 to 187), before any step;
+   - from the step down onwards, at 29.97 Hz, and on after the step back up to 59.94 Hz with no cost.
+   The paced countdown at 59.94 Hz under cost (seconds 188 to 197) had none. Measured against the race's median
+   second (0), the step down's window counts 0 and the step up's counts 41. So the snapping starts with the step
+   down and does not stop when the rate comes back. I cannot tell from this run whether that is the step or this
+   machine's headless sink: it showed the same state in the menus. Settling it needs a lane with sound and no cost
+   (none was run) and the rig's window check by ear.
+2. **`rate_fallback_check`, physics bounds unmeasured.**
+   - The route holds Cross at flip 6100, which is counted in flips. At 29.97 Hz the race clock has been running for
+     about 8 s by then, so the standing-start bins read 0.1 km/h in `cost` and `off`. They are not comparable, and
+     the "start within 3%" escalation figure cannot be measured on this route.
+   - The sweep printed no lap times, because every lane ended in TIMEOUT on the results screen. So the mean lap was
+     not bounded either.
+   - Contacts per lap were 21/21/17 at 29.97 Hz against 13/15/15 in `none`. The follower reads its steering every
+     10 flips, which is 3 times a second at 30 fps.
+3. **`shield_check` FAIL** (lane 1 rise and fade 0.416 s against 0.25 s). This is the fallback working: headless on
+   this machine, the 119.40 Hz lane ran at 92%, so the fallback stepped to 59.94 Hz. There the override hands over
+   the real dt, which gives Original's easing. It stepped back up about 168 s later. With `PURE_RATE_FALLBACK=0` the
+   same check PASSes (`out/shield_check-nofallback`):
+   `shield_check: PASS (lanes 0 and 1: 8 and 14 effects, median life 5.421 and 5.226 s, rise 0.459 and 0.251 s, fade
+   0.433 and 0.226 s)`. Fixing it needs `PURE_RATE_FALLBACK=0` in shield_check.sh's lane 1, and that file is outside
+   "May touch".
+4. **`display_rate_check` FAIL in both lanes, the PSP lane included.** The race never loads and no shots are taken.
+   This is the known Windows gap: the route runs headless `--backend metal`, which falls back to the Vulkan GE
+   backend headless (tools/purelib/port.py, `BLIND`). It does not depend on this change.
+
+**Verify output (last 20 lines):**
+```
+  ship 1 from flip 14121 (t=296.452): deleted, life 5.290, rise 0.385, fade 0.300, steps 228
+  ship 0 from flip 14553 (t=303.660): deleted, life 5.405, rise 0.368, fade 0.417, steps 189
+  ship 6 from flip 14708 (t=306.246): deleted, life 5.439, rise 0.418, fade 0.450, steps 181
+  ship 1 from flip 14857 (t=308.732): deleted, life 5.423, rise 0.451, fade 0.435, steps 185
+  ship 3 from flip 17928 (t=360.232): deleted, life 5.438, rise 0.018, fade 0.449, steps 215
+  ship 0 from flip 18333 (t=366.988): deleted, life 5.372, rise 0.418, fade 0.384, steps 177
+  ship 1 from flip 18698 (t=373.077): deleted, life 5.304, rise 0.416, fade 0.316, steps 206
+  [pure] shield step: FUN_08946918 overridden, ... (now 119.40 Hz; PURE_SHIELD_STEP=0 keeps the generated code)
+shield_check: FAIL (lanes 0 and 1: 8 and 13 effects, median life 5.380 and 5.404 s, rise 0.433 and 0.416 s, fade 0.392 and 0.416 s; lane 1's median rise 0.416 s (not 0.25 s +-10%: 15 steps at 60 a second); lane 1's median fade 0.416 s (not 0.25 s +-10%: 15 steps at 60 a second))
+SHIELD rc=1
+display_rate_check: route, headless, backend metal, 120 Hz against the PSP's, margin the default, out .../out/display_rate_check/route
+display_rate_check: PURE_DISPLAY_RATE=0: run_boot exit 0, frame 7000 reached: yes, 28 s, log .../route/0/run.log
+  hud_check: no shots in .../out/display_rate_check/route/0/shots
+display_rate_check: PURE_DISPLAY_RATE=1 PURE_DISPLAY_HZ=120: run_boot exit 0, frame 8000 reached: yes, 27 s, log .../route/1/run.log
+  hud_check: no shots in .../out/display_rate_check/route/1/shots
+PSP (16683 us a vblank): frontend flips 4000-5000 median 33.37 ms, 29.97 flips a second; race flips --- (race clock 1 to 6 s) median - ms, - flips a race-clock second; the race clock starts at flip -; the fade not found; ...
+the run at 120 Hz: margin -, - us a vblank, 120.00 flips a race-clock second expected (bound 117.00 to 123.00)
+120 Hz (16683 us a vblank): frontend flips 4000-5000 median 33.37 ms, 29.97 flips a second; race flips --- ...
+display_rate_check: FAIL (frontend 29.97/29.97 and race -/- flips a second, PSP/120; the margin - at 120 (117.00 to 123.00); no fade; PSP: race median - ms (not 15 to 18); PSP: race - flips a race-clock second (not 58 to 61); PSP: no race-start fade; ...
+DRC rc=1
+```
+The rate_fallback_check part of the run ended: `rate_fallback_check: FAIL (off: 4 laps, not 3 (the sweep TIMEOUT);
+cost: the race clock 0.0848 s a real second after the step (not 1 +-3%); off: audio resyncs over the median around a
+step [0, 41] (at most one a step): ESCALATE; legacy: race speed median - (not under 70%))`, `RFC rc=1`. Of these,
+only the audio line still stands after the fixes above. Verify was run as
+`tools/rate_fallback_check.sh; PURE_SHELL=headless PURE_GE_BACKEND=null tools/shield_check.sh; tools/display_rate_check.sh`.
+The environment variables keep the shield check headless: its default on Windows is a Vulkan window.
+
+**Frame interpolation** (read from the vendor code, not run):
+- `pacing::game_rate()` follows the period, so at 29.97 Hz it reads 30.0, and the Frame rate row offers the game's
+  "30" and the rates above it.
+- At Match display the governor's wanted rate is the display's whatever the game's rate is, so its ladder is not
+  rebuilt at a step. It keeps presenting at the display's rate and interpolates the fallen race up to it. That should
+  hide the step, but on an already slow host the blending adds cost.
+
+**Window checks for Erik's screen:**
+- The rig: `PURE_GPU=integrated PURE_PERF=log PURE_TRACE_AUDIO=1` on a Vineta K race at 2x fullscreen and at Auto,
+  overlay on. Look for the step lines, the speed after them, the sound by ear (and the `resyncs=` around the steps),
+  and Frame rate at Match display.
+- The Mac at Display (120 Hz, internal scale 6): no step on a host that holds 120.
+
+**Open questions:**
+1. The audio after the step down (item 1): is the snapping the step or this machine's headless sink? It needs a
+   sound lane with no cost as a baseline, and the rig's ear.
+2. Should shield_check.sh (and display_rate_check.sh `--race`/`--audio`) set `PURE_RATE_FALLBACK=0`? They measure E8 at
+   a named rate, and a headless host that cannot hold that rate now steps away from it.
+3. The physics escalation figures (the start and the laps) cannot be measured on this route at 29.97 Hz, because the
+   Cross hold is counted in flips. It needs a route whose Cross hold is timed by the race clock, or the step placed
+   after the start.
+4. docs/verification.md should list `tools/rate_fallback_check.sh`. That file is outside "May touch".
 
 ## Review
 (Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
