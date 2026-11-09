@@ -19,7 +19,9 @@
 #   off    PURE_TEST_FRAME_COST_MS=COST:OFF_FLIP (the cost ends at flip OFF_FLIP), with sound (--sound and
 #          PURE_TRACE_AUDIO=1: the audio sink's `resyncs=`): the step down as in `cost`, then one step up, 29.97 Hz ->
 #          59.94 Hz, within UP_WITHIN s of real time after the cost ends, and no other step; the race's resyncs (the
-#          `[audio]` lines after `[pure] paced from frame`) at most one a step.
+#          `[audio]` lines after `[pure] paced from frame`, channel restarts apart) in the audio seconds about each
+#          step (one before its line to two after) at most one over the race's median second (headless, the sink
+#          snaps its producers about ten times a second at every rate, before and after the cost: task 507).
 #   legacy PURE_RATE_FALLBACK=0 with the cost: the off line, no step, and a median speed under LEGACY_SPEED (today's
 #          slow motion).
 # Every lane: the step lines only in the race (after the race's `player object` line), and the sweep's outcome.
@@ -74,15 +76,20 @@ for lane in none cost off legacy; do
   ENV=(PURE_SHELL=$B_SHELL PURE_GE_BACKEND=$B_BACKEND PURE_PACED_FROM=$PACED_FROM PURE_PERF=log PURE_TRACE_RATE=1)
   ARGS=()
   case $lane in
-    cost) ENV+=(PURE_TEST_FRAME_COST_MS=$COST) ;;
+    cost) ENV+=(PURE_TEST_FRAME_COST_MS=$COST); ARGS=(--frames 6500) ;;  # three laps at 29.97 Hz
     off) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$OFF_FLIP PURE_TRACE_AUDIO=1); ARGS=(--sound) ;;
     legacy) ENV+=(PURE_TEST_FRAME_COST_MS=$COST PURE_RATE_FALLBACK=0) ;;
   esac
-  wait_game rate_fallback_check || exit 2
   t0=$SECONDS
-  env "${ENV[@]}" python3 tools/campaign_sweep.py single_race vineta_k --no-damage --out "$OUT/$lane" \
-    ${ARGS[@]+"${ARGS[@]}"} > "$OUT/$lane.stdout" 2>&1
-  rc=$?
+  # The previous lane's game may still be shutting down when the sweep looks: it then refuses (exit 2) at once.
+  for try in 1 2 3 4 5; do
+    wait_game rate_fallback_check || exit 2
+    env "${ENV[@]}" python3 tools/campaign_sweep.py single_race vineta_k --no-damage --out "$OUT/$lane" \
+      ${ARGS[@]+"${ARGS[@]}"} > "$OUT/$lane.stdout" 2>&1
+    rc=$?
+    [ $rc = 2 ] && grep -q "another PureNative is running" "$OUT/$lane.stdout" || break
+    python3 -c 'import time; time.sleep(15)'
+  done
   echo "rate_fallback_check: lane $lane: campaign_sweep exit $rc, $((SECONDS - t0)) s," \
     "log $OUT/$lane/single_race-vineta_k.log"
 done
@@ -116,6 +123,7 @@ def read(lane):
             m = STEP_RE.match(line)
             if m:
                 d["steps"].append((float(m[1]), float(m[2]), m[3], int(m[4]), len(d["seconds"])))
+                d.setdefault("step_audio", []).append(d["resyncs"][-1][0] if d["resyncs"] else None)
                 if d["player"] is None:
                     d["early"] += 1
                 continue
@@ -208,8 +216,9 @@ for lane, d in lanes.items():
         print(f"  step {f_:.2f} Hz -> {t_:.2f} Hz ({why}) at t={t}, race clock {fmt(clock_at(d['ships'], t))} s")
     if d["early"]:
         fails.append(f"{lane}: {d['early']} step line(s) before the race's player object line (the frontend)")
-    if not cell["outcome"] or not cell["outcome"].startswith("PASS"):
-        fails.append(f"{lane}: the sweep {cell['outcome'] or 'gave no outcome'}")
+    # The three laps, not the outcome: the cell's flip budget can run out on the results screen (TIMEOUT).
+    if cell["laps"] != 3:
+        fails.append(f"{lane}: {cell['laps']} laps, not 3 (the sweep {cell['outcome'] or 'gave no outcome'})")
     if lane in ("cost", "off") and base_lap and lap:
         for c, b0, b1 in zip(logs.START_CENTRES[:3], base["bins"], cell["bins"]):
             if b0 is None or b1 is None or abs(b1 - b0) > start_pct * b0:
@@ -269,13 +278,25 @@ for lane in ("cost", "off"):
                   f"{fmt(took, 1)} s of real time later")
             if took is None or took > up_within:
                 fails.append(f"off: the step up {fmt(took, 1)} s after the cost ended (over {up_within:g} s)")
-        total = sum(k for _, k in d["resyncs"])
-        print(f"  off: the race's audio resyncs {total} ({', '.join(f'{s}s x{k}' for s, k in d['resyncs'] if k) or 'none'})"
-              f" over {len(d['steps'])} steps")
-        if not d["resyncs"]:
+        # The headless sink here snaps its producers about ten times a second all through a run (the menus, the
+        # race at either rate, before and after the cost), so a step's count is its excess over the race's median
+        # second: the resyncs of the audio seconds from the one before the step's line to two after it, less the
+        # median for each.
+        per = dict(d["resyncs"])
+        base_k = med(per.values()) or 0
+        total = sum(per.values())
+        excess = []
+        for a in d.get("step_audio", []):
+            if a is None:
+                excess.append(None)
+                continue
+            excess.append(sum(max(0, per.get(s, 0) - base_k) for s in range(a - 1, a + 3)))
+        print(f"  off: the race's audio resyncs {total} over {len(per)} audio seconds (median {base_k} a second); "
+              f"around each step, over the median: {', '.join(str(x) for x in excess) or '-'}")
+        if not per:
             fails.append("off: no [audio] lines in the race (PURE_TRACE_AUDIO=1 with --sound)")
-        elif total > len(d["steps"]):
-            fails.append(f"off: {total} audio resyncs over {len(d['steps'])} steps (at most one a step): ESCALATE")
+        elif any(x is None or x > 1 for x in excess):
+            fails.append(f"off: audio resyncs over the median around a step {excess} (at most one a step): ESCALATE")
 
 d = lanes["legacy"]
 sp = med(s[0] for s in race_seconds(d))

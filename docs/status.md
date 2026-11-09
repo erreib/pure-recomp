@@ -243,8 +243,12 @@ after a change that moves or renames a file, a tool or a patch.
   the game syncs its one list at the end of the frame, so the safe overlap is the backend's 2.2 ms, plus whatever
   stage 1's profile finds in the parse. The reporter is asked for the overlay's figures, then a test build.
   On the rig's UHD 630 (2026-11-05, task 506's `PURE_GPU=integrated`) a missed vblank costs game time, not
-  frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. Briefed: [507](tasks/507-race-rate-fallback.md), the
-  race steps down to 59.94 or 29.97 Hz when the host misses its rate, and back up; [508](tasks/508-vulkan-crowd-space.md),
+  frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. [507](tasks/507-race-rate-fallback.md) (2026-11-09,
+  `src/profile/rate_fallback.cpp`, `PURE_RATE_FALLBACK=0` off): in a race held to real time, two seconds under 95%
+  speed step the race's vblank from the display's rate to 59.94 Hz and from 59.94 to 29.97 Hz, five with room step
+  it back up; `tools/rate_fallback_check.sh` simulates the slow host headless (docs/timing.md "The race rate
+  fallback (task 507)"); its window checks (the rig's UHD 630 at 2x and Auto, the Mac at 120 Hz) wait for Erik's
+  screen. [508](tasks/508-vulkan-crowd-space.md),
   the crowd overflowing the Vulkan renderer's index space every frame (25 MiB of vertices a frame) and Auto capped
   at 2x on an integrated GPU. GitHub issue 4 (2026-11-06, blof06: a 5700X3D with an RTX 4070 Ti Super at 20 to 25 fps,
   sound and picture stuttering) does not fit a weak host; the likely cause is a display above 120 Hz at Display (no
