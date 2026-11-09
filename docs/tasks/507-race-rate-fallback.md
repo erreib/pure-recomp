@@ -30,6 +30,20 @@ speed, with fewer frames; and returns to the full rate when the host can hold it
 changes (the frontend and the save dialog keep the PSP's cadence: docs/timing.md, E8, "Why the frontend keeps
 the PSP's rate"). A host that holds its rate sees no change at all.
 
+GitHub issue 4 (2026-11-06, blof06: a Ryzen 5700X3D with an RTX 4070 Ti Super at 20 to 25 fps, sound and picture
+stuttering) is most likely the same mechanism from the other side: a display above 120 Hz at Display asks for more
+game frames a second than any host measured here can make (the rig's race frame costs 11.7 ms of host work, so it
+holds 85% at 100 Hz; docs/timing.md, "On the rig's 100 Hz display"), and no tested machine has such a display. The
+reporter is asked for the overlay's figures and a race at Original. So the fallback steps from whatever the display's
+rate is, 240 Hz (E8's clamp) included, and the Mac's 120 is only the case the check can run.
+
+Why not frame skipping: PortableKit's open PR 44 (2026-10-14, the Ghost of Sparta bring-up, unmerged) keeps a slow
+device at full speed by skipping the drawing of every other frame (never two in a row) and offers a 30 fps limit.
+For this game a lower vblank rate is the better tool: the race integrates measured dt, so a frame not made costs
+nothing, while a skipped frame still costs the guest thread its list parse and the game its whole frame of work
+(9.7 ms of the rig's 16.7, task 505), which is the cost that made it miss. Frame skipping stays an option for a host
+that cannot hold 30.
+
 ## Read first
 - docs/timing.md: "E8: the display rate (task 089)", "The margin (task 091)", "The shield effect (task 107)" (its
   census: ten more functions step in whole 60 Hz frames of dt) and "The game's clock in a race (task 046)" (the dt
@@ -51,7 +65,9 @@ the PSP's rate"). A host that holds its rate sees no change at all.
   (frame time less wait, and the GPU's) shows room for the next rate up with a margin for some seconds, it steps
   back up. Hysteresis so it does not oscillate: the step up asks for more room and a longer stretch than the step
   down. The steps:
-  - from Display (100 or 120 Hz on the display) to the PSP's 59.94 Hz, then to 29.97 Hz (two PSP vblanks);
+  - from Display (the display's rate: 100 or 120 Hz on the machines here, any rate up to E8's clamp of 240) to the
+    PSP's 59.94 Hz in one step, then to 29.97 Hz (two PSP vblanks); no step between 240 and 59.94 unless the measure
+    says a host that misses 240 holds 120 (then say so in Result, and add it only if cheap);
   - at Original, from 59.94 to 29.97;
   - nothing below 29.97 (the game's dt clamp is 0.067 s; a host that cannot hold 30 slows as today).
   Keep to rates the race already runs at: 29.97 is the game's own 30-fps cadence (two vblanks of the PSP's period),

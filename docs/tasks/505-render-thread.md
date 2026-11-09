@@ -51,7 +51,11 @@ first.
    CPU profile; below.
 2. **Single-thread wins (a brief from stage 1's profile).** 2 ms of parse for about 460 draws is 4.4 us a draw;
    if the profile shows a per-draw cost such as the whole GE state copied into each `DrawCall`, it is cheaper to fix
-   than to thread, helps the Mac too, and shrinks what stage 3 must carry.
+   than to thread, helps the Mac too, and shrinks what stage 3 must carry. Upstream's PR 44 (2026-10-14, the Ghost
+   of Sparta bring-up, unmerged) batches prims drawn in a row with no state change between them into one draw inside
+   `GeState` (`NO_DRAW_BATCH` turns it off): 6600 prims a frame of about 9 vertices became 790 draws there and the
+   list time fell from 8.7 to 6 ms. Pure's 460 larger draws a frame are a different shape, so stage 1's profile says
+   whether batching or a per-draw cost is the lever; if batching, take the upstream shape rather than write a second.
 3. **The render thread (a vendor patch, the main work).** A queue between the HLE's draw sink and the Vulkan
    backend: the guest thread parses and decodes as today and pushes owned work items (the draw's state, its
    decoded vertices, the texture's bytes or its hash when already resident); a render thread drains them into the

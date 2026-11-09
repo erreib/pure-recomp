@@ -5,7 +5,15 @@ TeamGDB/PortableKit, what each pull request would carry, and what it needs first
 yet, and offering it is Erik's call: this repo never pushes (CLAUDE.md). The series is cut against the pin, 8b0c3fe
 (2026-09-27); PortableKit says its interfaces change without notice (D-001), so each pull request would be rebased
 onto upstream's head first, and upstream's head (and Yakumo, the read-only reference of D-001) checked for the same
-fix before writing one.
+fix before writing one. Last checked 2026-11-09: upstream's main is 33800c4 (2026-10-07), 22 commits past the pin
+(Purun's tilt and Steam Deck controls, a stall watchdog, the confirm button following the console, per-game keyboard
+defaults, Android packaging), nothing since. Open there: PR 44 (2026-10-14, the Ghost of Sparta bring-up: a GE
+stencil test, target aliasing, draw batching in `GeState`, frame skipping, render passes over the drawn area, a
+launcher; about 1200 lines changed in vulkan_renderer.cpp, which 14 of our patches touch) and PR 45 (the import
+binding cache keyed by library and NID, for programs of several corpora; Pure is one corpus, its Sony PRXs are HLE'd,
+so it changes nothing here). The pin stays: moving it would rebase 35 patches for nothing in the hot files. The stall
+watchdog is taken as a patch of ours (task 509), and PR 44's merge is the moment to decide on a rebase, its stencil
+work compared with 0002 and 0003 first.
 
 ## Dependencies
 "Applies" was tried in task 052: each patch with `git apply` on a clean checkout of the pin, alone and then on top of
@@ -51,7 +59,9 @@ texture map mode and the shade lights; mip levels 1 to 7, the level count, TEXLE
 dithering and CLIPENABLE. Only `ge_state.{hpp,cpp}`; it changes nothing a backend draws until the backend reads the
 fields, so it is safe on its own and is what any backend fix for these commands needs first. Could go as one pull
 request or as four (old 0004, 0013, 0014, 0017's ge_state sections, in that order). The comments name Wipeout Pure's
-draws as examples; keep or trim them.
+draws as examples; keep or trim them. Since PR 44 (open, 2026-10-14) carries its own GE stencil test (`0x24`, `0xDC`,
+`0xDD`, the alpha mask `0xE9`; `NO_STENCIL` turns it off), the stencil part is not to be offered; the rest still is,
+rebased on whichever lands.
 
 ### 0003-vulkan-renderer-fixes: candidate
 Six fixes to the Vulkan renderer, better offered as separate pull requests than as one:
@@ -64,7 +74,8 @@ Six fixes to the Vulkan renderer, better offered as separate pull requests than 
   cut it sits on the dual-source lines, so again a short hand rebase;
 - stencil as alpha (old 0004's renderer part), then the real stencil attachment, shadow volumes and dual-source
   blending (old 0006): need 0002's stencil fields; together the largest part (pipeline key and keys file version 3,
-  the stencil-to-alpha resolve, a SPIR-V edit for pipelines without dual source);
+  the stencil-to-alpha resolve, a SPIR-V edit for pipelines without dual source); PR 44 carries a stencil attachment
+  of its own (D32S8, else D24S8), so this part is compared with it at its merge rather than offered;
 - depth written back to guest VRAM at a GE SIGNAL (old 0008): applies to the pin alone, but costs a GPU wait (about
   1 ms a race frame here) in every game; upstream would want it behind a `GameProfile` switch, off by default, which
   the pull request would add.

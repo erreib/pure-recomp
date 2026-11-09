@@ -185,7 +185,9 @@ the skies as models and Astra's Vineta K sky, D-027 keeping them out of a releas
 task 107's shield fix for GitHub issue 2, task 505's plan for issue 1; the one before, c9b4ee1 on 2026-10-20).
 `batch/m2` is the integration branch; every task branches from it (`git switch -c task/NNN-slug batch/m2`). Remotes:
 `origin`, Erik's private GitLab, and `github`, the public repository (https://github.com/erreib/pure-recomp; `v0.1.0`
-and `v0.2.0` are there). Only Erik pushes.
+and `v0.2.0` are there). Only Erik pushes. Upstream checked 2026-11-09: the pin stays at 8b0c3fe; PortableKit's main
+is 22 commits ahead (nothing in the hot files but a stall watchdog, taken as task 509) and its open PR 44 rewrites the
+renderer (frame skipping, draw batching); a rebase is decided at its merge (docs/upstream.md).
 
 ## The gate
 
@@ -209,6 +211,9 @@ after a change that moves or renames a file, a tool or a patch.
 
 ## Next
 
+- Briefed 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as a patch of ours (every guest
+  thread's state after five seconds without a frame, the window closing while the game stalls), for players' hang
+  reports.
 - The audit's cleanup (docs/history/audit-2026-10-19.md): 092 docs, 093 src, 094 tools and 095 patches (29 now)
   merged 2026-10-19, and the doc lines 094 and 095 owed applied the same day. The screen batch (task 097) ran on the Mac
   2026-10-19: every row PASS, the gerec recordings fresh, one tool defect found and fixed (the sound probe was void
@@ -239,7 +244,10 @@ after a change that moves or renames a file, a tool or a patch.
   frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. Briefed: [507](tasks/507-race-rate-fallback.md), the
   race steps down to 59.94 or 29.97 Hz when the host misses its rate, and back up; [508](tasks/508-vulkan-crowd-space.md),
   the crowd overflowing the Vulkan renderer's index space every frame (25 MiB of vertices a frame) and Auto capped
-  at 2x on an integrated GPU.
+  at 2x on an integrated GPU. GitHub issue 4 (2026-11-06, blof06: a 5700X3D with an RTX 4070 Ti Super at 20 to 25 fps,
+  sound and picture stuttering) does not fit a weak host; the likely cause is a display above 120 Hz at Display (no
+  tested machine has one), the reporter is asked for the overlay's figures and a race at Original, and 507's
+  fallback covers it if so (noted in its brief, 2026-11-09).
 - The shield effect at Display (GitHub issue 2, 2026-10-22): after a pickup the shell does not show, and after a
   wall contact it shows for the rest of the race, on every ship; Erik reproduced it on the Mac (2026-10-23) and it
   follows the Display rate row (Original behaves). Briefed as [107](tasks/107-shield-display-rate.md) (written as
