@@ -28,7 +28,7 @@ portablekit_add_game(PureNative
     PROFILE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
     HOST_MAIN_NAME portablekit_main
     SOURCES src/profile/pure_profile.cpp src/profile/enhancements.cpp src/profile/test_hooks.cpp
-            src/profile/aspect.cpp src/profile/shield_step.cpp src/hle/audio_capture.cpp
+            src/profile/aspect.cpp src/profile/shield_step.cpp src/profile/display_banner.cpp src/hle/audio_capture.cpp
             src/host/pure_main.cpp src/tools/ge_replay.cpp src/tools/ge_extract.cpp src/tools/record_backend.cpp
             src/gpu/models_backend.cpp
             ${platform_sources})
@@ -51,6 +51,8 @@ else()
 endif()
 set_property(SOURCE src/host/pure_main.cpp src/profile/enhancements.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     PURE_MODELS=${pure_models_value})
+# The version the `[pure] host:` line names (task 510), the one packaging/windows/pure.rc and the app bundle carry.
+set_property(SOURCE src/host/pure_main.cpp APPEND PROPERTY COMPILE_DEFINITIONS "PURE_VERSION=\"${PROJECT_VERSION}\"")
 message(STATUS "PURE_MODELS: ${PURE_MODELS} (the crowd and sky rows and the models backend as the default, D-027)")
 
 # Zstandard's decoder for the ZIM images of HD texture packs (D-024, task 099): the framework compiles

@@ -1,0 +1,20 @@
+diff --git a/host/perf/frame_stats.cpp b/host/perf/frame_stats.cpp
+index 83c44cd..aff620b 100644
+--- a/host/perf/frame_stats.cpp
++++ b/host/perf/frame_stats.cpp
+@@ -500,7 +500,14 @@ void end_frame(std::uint64_t virtual_us, bool presented) {
+     out.refresh_hz = s.refresh_hz;
+     out.frame_rate = s.frame_rate;
+     out.requested_rate = s.requested_rate;
+-    if (options().log) print(out);
++    // <prefix>_PERF_LOG prints the [perf] line whatever the Performance row
++    // says (the overlay still follows the row), so a port that logs to a file
++    // has the numbers in it. Read once.
++    static const bool log_forced = [] {
++        const char *text = portablekit::env("PERF_LOG");
++        return text != nullptr && text[0] != '\0' && std::strcmp(text, "0") != 0;
++    }();
++    if (options().log || log_forced) print(out);
+     if (split_enabled()) report_split(frames);
+     // A phone has no environment to set <prefix>_TRACE_STALLS in: there the
+     // [stalls] line comes with the [perf] line (Performance: Log), so a log a
