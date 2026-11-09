@@ -16,10 +16,10 @@
 #   cost   PURE_TEST_FRAME_COST_MS=COST: one step, 59.94 Hz -> 29.97 Hz, by race clock STEP_BY s (before the race
 #          clock runs counts), after it a median speed of at least SPEED and the game clock within CLOCK_PCT of real
 #          time (the race records' clock against the trace lines' real_ms, from SETTLE s after the step), no step up.
-#   off    PURE_TEST_FRAME_COST_MS=COST:OFF_FLIP (the cost ends at flip OFF_FLIP), with sound (--sound and
-#          PURE_TRACE_AUDIO=1: the audio sink's `resyncs=`): the step down as in `cost`, then one step up, 29.97 Hz ->
-#          59.94 Hz, within UP_WITHIN s of real time after the cost ends, and no other step; the race's resyncs (the
-#          `[audio]` lines after `[pure] paced from frame`, channel restarts apart) in the audio seconds about each
+#   off    PURE_TEST_FRAME_COST_MS=COST:COST_FROM:OFF_FLIP (the cost ends at flip OFF_FLIP), no sound (the --sound
+#          lanes below judge the sink; a run with [audio] lines is still read): the step down as in `cost`, then one
+#          step up, 29.97 Hz -> 59.94 Hz, within UP_WITHIN s of real time after the cost ends, and no other step; the
+#          race's resyncs, if any (the `[audio]` lines after `[pure] paced from frame`, channel restarts apart) in the audio seconds about each
 #          step (one before its line to two after) at most one over the race's median second (headless, the sink
 #          snaps its producers about ten times a second at every rate, before and after the cost: task 507).
 #   legacy PURE_RATE_FALLBACK=0 with the cost: the off line, no step, and a median speed under LEGACY_SPEED (today's
@@ -328,10 +328,15 @@ for lane, d in lanes.items():
     if cell["laps"] < 3:
         fails.append(f"{lane}: {cell['laps']} laps, not 3 (the sweep {cell['outcome'] or 'gave no outcome'})")
     if lane in ("cost", "off") and base_lap and lap:
-        for c, b0, b1 in zip(logs.START_CENTRES[:3], base["bins"], cell["bins"]):
-            if b0 is None or b1 is None or abs(b1 - b0) > start_pct * b0:
-                fails.append(f"{lane}: the start at {c} s {fmt(b1, 1)} km/h against none's {fmt(b0, 1)} "
-                             f"(not within {start_pct:.0%}): ESCALATE")
+        # The start bins are bounded only when a step landed before race clock 1.5 s: the cost starts at flip
+        # COST_FROM (race clock about 3.5 s), so normally the bins are the same race in every lane and differ by
+        # the follower's own run-to-run start (2 to 4%; the review of 2026-11-09), which is not the fallback's.
+        first_step_clock = min((clock_at(d["ships"], t) for *_, t, _ in d["steps"]), default=None)
+        if first_step_clock is not None and first_step_clock < 1.5:
+            for c, b0, b1 in zip(logs.START_CENTRES[:3], base["bins"], cell["bins"]):
+                if b0 is None or b1 is None or abs(b1 - b0) > start_pct * b0:
+                    fails.append(f"{lane}: the start at {c} s {fmt(b1, 1)} km/h against none's {fmt(b0, 1)} "
+                                 f"(not within {start_pct:.0%}): ESCALATE")
         if abs(lap - base_lap) > lap_pct * base_lap:
             fails.append(f"{lane}: mean lap {lap:.2f} s against none's {base_lap:.2f} (not within {lap_pct:.0%}): "
                          f"ESCALATE")
@@ -409,9 +414,9 @@ for lane in ("cost", "off"):
             excess.append(sum(max(0, per.get(s, 0) - base_k) for s in range(a - 1, a + 3)))
         print(f"  off: the race's audio resyncs {total} over {len(per)} audio seconds (median {base_k} a second); "
               f"around each step, over the median: {', '.join(str(x) for x in excess) or '-'}")
-        if not per:
-            fails.append("off: no [audio] lines in the race (PURE_TRACE_AUDIO=1 with --sound)")
-        elif any(x is None or x > 1 for x in excess):
+        # The off lane runs without sound since stage 2 (the --sound lanes judge the sink); with no [audio] lines
+        # there is nothing to bound here.
+        if per and any(x is None or x > 1 for x in excess):
             fails.append(f"off: audio resyncs over the median around a step {excess} (at most one a step): ESCALATE")
 
 d = lanes["legacy"]
