@@ -357,6 +357,57 @@ first contact it showed for the rest of the race, on every ship; Original behave
   step by `dt * 60` or `dt / (1/60)` held in a register from elsewhere (a constant built more than 24 lines before
   its use or loaded from memory), a frame counter compared for equality, and anything the 60-line window misses.
 
+## The race rate fallback (task 507)
+GitHub issue 1 (an i7-6600U with HD 520, two ROG Ally owners) and the rig's UHD 630 (task 506): on a host that
+cannot finish a race frame by its vblank the race runs in slow motion, sound included. The kernel's pacer
+(`Kernel::pace_to_real_time`) drops any debt over 100 ms, so every frame missed is game time lost, and under FIFO a
+frame that misses its refresh waits for the next one. The race integrates measured dt ("The game's clock in a
+race", below), so a lower vblank rate keeps it at real time with fewer frames. GitHub issue 4 (a display above
+120 Hz at Display asking for more frames than the host can make) is most likely the same case from above.
+- **The rule** (`src/profile/rate_fallback.cpp`, called from E6's `sceGeDrawSync` wrap after E8, E4 and E6). In a
+  race (E8's gate: the race backend lives), each new measured second (`perf::last_second()`, which headless runs
+  fill too: the flip closes a frame whatever the shell) is read once. A second is not counted when it is the race's
+  first two (the load's end), the one after a step, or one not held to real time (`Kernel::real_time_of` empty:
+  unpaced, Unthrottled, a load running fast), since its speed then measures no host. Two seconds in a row under 95%
+  speed (emulated over real time: the pacer's loss itself, whatever the cause, CPU, GPU or a refresh missed) step
+  the period down. Five in a row at full speed whose busy time a frame (guest plus render, or the GPU's when longer)
+  fits 75% of the next rate up's frame step it back up. The step up asks for more room and a longer stretch than
+  the step down: that is the hysteresis. The pacer's dropped debt would be the more direct signal, but the kernel
+  does not expose it, and the speed reads the same loss a second at a time.
+- **The steps.** The display's rate (E8's Display: 100 or 120 Hz here, up to the clamp of 240) to the PSP's 59.94 Hz
+  in one step, then 59.94 to 29.97 Hz (two of the PSP's vblanks, 33366 us); at Original 59.94 to 29.97. Nothing
+  makes the game's frame longer than 29.97 Hz's: a race at 30 fps by its own lock (`+0x116c` 0, the 30-fps modes at
+  Original) steps only from the display's rate to 59.94 (a game frame of two vblanks, 29.97 fps), and a level below
+  that floor goes back up to it if the lock turns 0 mid-race. No step between 240 and 59.94: unmeasured (no tested
+  machine has such a display). 29.97 Hz is the game's own 30-fps cadence, so the census's whole-60-Hz-frame steps
+  (`n = (int)(dt / 0.016666668)`, task 107) take n of 1 or 2 as in the game's 30-fps modes, and the shield override
+  needs nothing: at 59.94 and 29.97 Hz the race is not faster than the PSP's, so `shield_step.cpp` hands the real dt
+  (registered earlier at Display) or is not registered (Original). At the race's end the period goes back to E8's.
+- **Lines.** `[pure] race rate: 59.94 Hz -> 29.97 Hz (speed 60% over 2 s) t=T` and `[pure] race rate: 29.97 Hz ->
+  59.94 Hz (busy 6.9 ms a frame over 5 s) t=T`, only in a race. `PURE_RATE_FALLBACK=0` turns it off (`[pure] race
+  rate fallback: off (PURE_RATE_FALLBACK=0)`); `PURE_TRACE_RATE=1` prints each measured second it reads, and the test
+  switch `PURE_TEST_FRAME_COST_MS=N[:FLIP]` makes the guest thread busy-wait N ms at each race flip (until flip
+  FLIP), a slow host (docs/developing.md).
+- **The check**, `tools/rate_fallback_check.sh` (four Single Race cells of Vineta K, headless, the shield check's
+  follower, paced from flip 5650, before the race load): figures in task 507's Result
+  (docs/tasks/507-race-rate-fallback.md). In the first runs (Windows, the null backend) the 22 ms cost dropped the
+  race to 60 to 78% speed and the fallback stepped to 29.97 Hz before the race clock started, after which the race
+  ran at 99 to 101% a second with 4 ms a frame of pacing to spare; with the cost ended, the step back up came after
+  the five seconds with room (busy 6.9 ms a frame).
+- **The sound.** A step changes the game's frame rate, not its clock, so the sink should see nothing. Headless with
+  `--sound` on Windows the sink snaps its producers about ten times a second through the whole run (the unpaced
+  menus, the race at 59.94 and 29.97 Hz, before and after the cost), so the check counts a step's resyncs over that
+  median. The window check on the rig settles it by ear.
+- **Frame interpolation** (read from vendor/portablekit/host/gpu, not run). `pacing::game_rate()` follows the vblank
+  period, so at 29.97 Hz it reads 30.0 and the Frame rate row offers the game's "30" and the rates above it. The
+  governor rebuilds its ladder only when the wanted rate changes by more than 0.5 Hz (vulkan_renderer.cpp), and Match
+  display's wanted rate is the display's whatever the game's, so after a step the ladder built at the race's start
+  stays: at Match display the governor keeps presenting at the display's rate and interpolates the fallen race up
+  to it, which should hide the step's lower frame rate, at the blending's cost on a host that was already slow.
+- **What it leaves.** A host that cannot hold 29.97 Hz slows as before (the game's dt clamp is 0.067 s: a lower rate
+  would change the race). Frame skipping (PortableKit's open PR 44) stays the tool for that host. A display above
+  120 Hz at Display (issue 4) steps straight to 59.94, unmeasured.
+
 ## Frame structure (from `out/frame.txt`)
 - `FUN_088ed190` is the GE init: `sceGeEdramGetAddr`, `sceKernelCreateEventFlag`, `sceGeSetCallback` (one callback
   set with signal/finish handlers that set the event flag), then an initial `sceGeListEnQueue` + `sceGeListSync`.
