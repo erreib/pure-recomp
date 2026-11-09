@@ -180,4 +180,16 @@ Open questions:
   `tools/build.sh configure -DSDL3_ROOT=H:/errei/Documents/dev-stuff/deps/SDL3-3.4.18` as the dispatch said.
 
 ## Review
-(Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
+Verify rerun: on batch/m2 after the merge (5a9e12c), the vendor tree brought to the series (36 patches, 0037 last) and
+`tools/build.sh profile` rebuilt (no new warning): `tools/verify_task.sh 510` PASS, the same three lanes (file 318
+lines with 1 `[perf]` line and the previous log kept, off 0 files, terminal 0 files), docs_check PASS.
+Spot-read: the redirect's detection (Windows: no or invalid standard output handle; POSIX: not a tty and /dev/null's
+inode), the data directory computed as the framework does (`PURE_DATA_DIR`, else SDL's preference folder with the
+profile's names), the truncate-then-append reopen that keeps stdout from overwriting stderr; the display line from
+SDL on the shell's window at flip 1 in a file of its own; patch 0037 is nine lines ORing `<PREFIX>_PERF_LOG` into the
+`[perf]` print gate with the row untouched. The org and app names are literals in pure_main.cpp beside the profile's:
+accepted, with the worker's note. README's paragraph says every run writes the log, which is true of the release as
+players start it.
+Merged: 2026-11-09 into batch/m2 (5a9e12c).
+Notes: the release build's behaviour from Explorer and the Mac's /dev/null detection from Finder are unexercised: the
+two window checks under "Open calls for Erik". The frame exit's status 4 is why the check reads the file, not the pty.

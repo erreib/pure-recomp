@@ -213,8 +213,8 @@ after a change that moves or renames a file, a tool or a patch.
 
 ## Next
 
-- The performance audit (2026-11-09, Erik's go): numbers first, then a code read only where they point. Done on its
-  branch, for review: [510](tasks/510-release-log-file.md), a run with no console or terminal (the release from
+- The performance audit (2026-11-09, Erik's go): numbers first, then a code read only where they point. Merged
+  2026-11-09: [510](tasks/510-release-log-file.md), a run with no console or terminal (the release from
   Explorer or Finder) writes `PureNative.log` (the previous run's kept as `PureNative-previous.log`) to the data folder,
   every run opens with `[pure] host:` and `[pure] display:` lines, and `PURE_PERF_LOG` (patch 0037-perf-log-switch,
   set by the redirect) puts the `[perf]` line in the log with the overlay off; `PURE_LOG_FILE=PATH|0`,
