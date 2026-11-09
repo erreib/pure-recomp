@@ -109,7 +109,75 @@ reproduced in pure_main.cpp (then report what it needs); the `[perf]` line's gat
 cannot reach; the version is not available to the build in any form.
 
 ## Result
-(worker fills) Status: | Changed: | Verify output (last 20 lines): | Open questions:
+Status: DONE
+
+Changed:
+- src/host/pure_main.cpp: the redirect before `portablekit_main` (Windows: no or invalid standard output handle;
+  macOS/POSIX: stdout not a tty and the same inode as /dev/null), to `<data dir>/PureNative.log` with the previous
+  run's renamed to `PureNative-previous.log` first. The file is truncated once, then both streams are reopened in
+  append mode on it (stdout line-buffered, stderr unbuffered); the Android code opens stdout "w" and stderr "a",
+  which lets stdout's offset overwrite stderr's lines, so this deviates on purpose. `PURE_LOG_FILE=PATH` forces it
+  (previous kept as `<stem>-previous<ext>`), `PURE_LOG_FILE=0` disables it; a redirected run calls
+  `set_default("PURE_PERF_LOG", "1")`. The data directory is computed here, since the framework's
+  `user_data_directory()` needs the profile before `portablekit_main` runs: `PURE_DATA_DIR`, else
+  `SDL_GetPrefPath("pure-recomp", "PureNative")` (the profile's names, duplicated as literals), else the APPDATA/HOME
+  paths for a build without SDL. The `[pure] host:` line is printed on every run (not `--replay`): version, OS
+  (RtlGetVersion on Windows, kern.osproductversion on macOS), CPU brand (cpuid on x64 Windows,
+  machdep.cpu.brand_string on macOS) with SDL's thread count, and SDL_GetSystemRAM in GB.
+- CMakeLists.txt: `PURE_VERSION="${PROJECT_VERSION}"` for pure_main.cpp only (the version pure.rc carries), and
+  src/profile/display_banner.cpp in the SOURCES list (needed for the display line; see below).
+- src/profile/display_banner.cpp (new) and src/profile/pure_profile.cpp (a declaration and one call at flip 1): the
+  `[pure] display: WxH at R Hz, fullscreen|window WxH, scale S (target WxH)` line, from SDL calls on the shell's
+  window (`ui::Layer::get().shell().window()`), since the window does not exist when pure_main.cpp runs. Headless it
+  prints `[pure] display: none (no window)`. It comes from the profile's first flip, in a file of its own, so
+  task 507's files (enhancements.cpp, rate_fallback.cpp, test_hooks.cpp) are untouched. The line comes at the first
+  flip (line about 56 of a run), not among the first five lines; the host line is line 1.
+- patches/0037-perf-log-switch.patch + its row and section in patches/README.md: `<PREFIX>_PERF_LOG` (non-empty,
+  not `0`), read once in `end_frame`, ORed into the `[perf]` print gate; the row is not locked.
+- tools/log_file_check.sh (new): three lanes on the headless frontend route to flip 3000 (2100 and 1500 flips
+  ran under one second of real time unpaced, so no `[perf]` window closed). It also checks the `[pure] display:`
+  line and the frame exit in the file, and that the terminal lane logs no `[perf]` line.
+- README.md ("Reporting a problem" under Known issues), docs/developing.md (rows for `PURE_LOG_FILE`,
+  `PURE_PERF_LOG` and the check), docs/verification.md (the check's row), docs/release.md (the two log files in the
+  data directory table), docs/status.md (the 510 bullet).
+
+Verify output (last 20 lines):
+```
+ok: 36 patch(es) reproduce vendor/portablekit at 8b0c3fe
+log_file_check: the frontend route to flip 3000, headless, out out/log_file_check
+log_file_check: waiting: another PureNative is running ([(16468, 'PureNative.exe')])
+log_file_check: another PureNative is running: free after 61 s
+log_file_check: run file1: run_boot exit 4, 3 s
+log_file_check: run file2: run_boot exit 4, 3 s
+log_file_check: run off: exit 4, 2 s
+log_file_check: run terminal: run_boot exit 0, 3 s
+log_file_check: file: PASS (318 lines, 1 [perf] lines; previous 318 lines)
+log_file_check: off: PASS (267 lines through the pipe, log files in the data folder: 0)
+log_file_check: terminal: PASS (318 lines on the pty, log files in the data folder: 0)
+log_file_check: PASS
+docs_check: 40 files, 0 findings: PASS
+```
+(Exit 4 is the game's own status at `PURE_EXIT_AT_FRAME`. run_boot maps it to 0 only when it sees
+`[pure] exit at frame` on its pty, which a redirected run does not print there. The check looks for the line in the
+file instead.) The headless host line on the rig:
+`[pure] host: PureNative 0.2.0, Windows 10.0.19045, Intel(R) Core(TM) i5-8600K CPU @ 3.60GHz (6 threads), 64 GB`.
+
+Window checks (not run):
+- A release build (`tools/build.sh release`) started from Explorer: `%APPDATA%\pure-recomp\PureNative\PureNative.log`
+  written, `[pure] host:` first, `[pure] display:` with the refresh at the first flip, `[perf]` lines once a second in
+  a race with the overlay off, `PureNative-previous.log` after a second start.
+- The same on the Mac from Finder (the app bundle), in `~/Library/Application Support/pure-recomp/PureNative/`
+  (this also tests the /dev/null detection, which no run here exercised).
+- A windowed developer run (`--window`): the display line's values (refresh, fullscreen/window size, scale/target).
+
+Open questions:
+- On Windows, a release started from Git Bash or cmd with stdout not redirected still has a valid handle only if the
+  parent passes one. A windows-subsystem program started from cmd gets no handle and so logs to the file. That seems
+  right, but nobody has watched it happen.
+- The org/app names in pure_main.cpp duplicate pure_profile.cpp's `data_organization`/`data_application`. If those
+  change, both must change together.
+- The build in this worktree first configured without SDL3 (no renderer). I re-ran
+  `tools/build.sh configure -DSDL3_ROOT=H:/errei/Documents/dev-stuff/deps/SDL3-3.4.18` as the dispatch said.
 
 ## Review
 (Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
