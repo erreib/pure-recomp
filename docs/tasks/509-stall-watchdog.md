@@ -177,4 +177,17 @@ Open questions:
   with a guest thread spinning (not idle) still ignores the close, as upstream does.
 
 ## Review
-(Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
+Verify rerun: on batch/m2 after the merge (610f32c), the vendor tree brought to the series with
+`tools/vendor_setup.sh` and `tools/build.sh profile` (no new warning): `tools/verify_task.sh 509` PASS, the same three
+lanes (quiet 0 lines, stall 13 lines with the first 2.001 s after the last frame, off 0 lines), docs_check PASS.
+Spot-read: the kernel.cpp, kernel.hpp and hle_media.cpp hunks are upstream's verbatim (`dump_state`, the one `idle()`
+call, `note_frame`, `note_menu`, `note_pad`); the pump is the one hunk of ours and does what the brief asked
+(`active_shell()->pump_events()`, the run stopped with `present_frame`'s own reason); the source add in
+cmake/PortableKit.cmake is right, the brief named CMakeLists.txt by mistake. The test switch wraps `sceDisplaySetFrameBuf`
+behind the profile's flip counter and parks the flipping thread in `Kernel::wait_host` with real time passing, so the
+idle path fires as well as the watchdog thread, which is more than the brief asked and is what the check reads.
+Merged: 2026-11-09 into batch/m2 (610f32c).
+Notes: the pump runs from the scheduler's idle loop only, so a stall with a guest thread spinning still ignores the
+close button (upstream's design; a spinning guest is the rarer hang here, every stall seen so far was a wait). The
+window checks stay Erik's: a Vulkan window with `PURE_TEST_STALL_AT_FLIP=3000` (the `[stall]` lines on stderr, the
+close button ending the run), and the Esc menu held open 10 s in a race (no line).

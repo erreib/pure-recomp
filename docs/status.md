@@ -211,7 +211,7 @@ after a change that moves or renames a file, a tool or a patch.
 
 ## Next
 
-- Done 2026-11-09 (task branch, to review): [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
+- Merged 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
   0035-stall-watchdog (upstream fe86456 and 56cb885; the stalled pump through our shell seam): `[stall]` lines with
   every guest thread's state after five seconds without a frame (`PURE_STALL_WATCHDOG=0|N`), the window's close
   answered while the game stalls; `PURE_TEST_STALL_AT_FLIP=N[:S]` makes a stall, `tools/stall_watchdog_check.sh`
