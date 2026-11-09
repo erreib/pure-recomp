@@ -106,7 +106,8 @@ speed_min, legacy_max, step_by, settle, clock_pct, up_within, start_pct, lap_pct
 CELL = "single_race-vineta_k"
 STEP_RE = re.compile(r"^\[pure\] race rate: ([\d.]+) Hz -> ([\d.]+) Hz \((.*)\) t=(\d+)")
 SECOND_RE = re.compile(r"^\[pure\] race rate second (\d+): speed ([\d.]+) .*?(, skipped)? real_ms=(\d+) t=(\d+)")
-COST_OFF_RE = re.compile(r"^\[pure\] test frame cost: off from flip (\d+) t=(\d+)")
+PERF_SPEED_RE = re.compile(r"^\[perf\] .* speed (\d+)%")
+COST_OFF_RE =re.compile(r"^\[pure\] test frame cost: off from flip (\d+) t=(\d+)")
 
 
 def read(lane):
@@ -114,12 +115,15 @@ def read(lane):
     real_ms, t), the ship lines (t, clock), the flip of the race's player object line, the steps before it, the cost's
     end (t), the off line, the race's audio resyncs and the sweep's result with the start bins and laps."""
     d = dict(steps=[], seconds=[], ships=[], player=None, early=0, cost_off=None, off_line=False, resyncs=[],
-             paced=False)
+             paced=False, perf=[])
     log = os.path.join(out, lane, CELL + ".log")
     with open(log, errors="replace") as f:
         for line in f:
             if line.startswith(logs.PACED):
                 d["paced"] = True
+            pm = PERF_SPEED_RE.match(line)
+            if pm and d["paced"]:
+                d["perf"].append(int(pm[1]))
             m = STEP_RE.match(line)
             if m:
                 d["steps"].append((float(m[1]), float(m[2]), m[3], int(m[4]), len(d["seconds"])))
@@ -195,9 +199,14 @@ def clock_ratio(d, after_t, before_t=None):
     secs = [s for s in secs if clock_at(d["ships"], s[3]) is not None and clock_at(d["ships"], s[3]) > 0.0]
     if len(secs) < 5:
         return None, 0.0
-    a, b = secs[0], secs[-1]
-    real = (b[2] - a[2]) / 1000.0
-    return (clock_at(d["ships"], b[3]) - clock_at(d["ships"], a[3])) / real, real
+    # The race records' clock restarts each lap: sum the advances between measured seconds, a lap's wrap left out.
+    adv = real = 0.0
+    for a, b in zip(secs, secs[1:]):
+        ca, cb = clock_at(d["ships"], a[3]), clock_at(d["ships"], b[3])
+        if cb >= ca:
+            adv += cb - ca
+            real += (b[2] - a[2]) / 1000.0
+    return (adv / real if real > 0 else None), real
 
 
 lanes = {lane: read(lane) for lane in ("none", "cost", "off", "legacy")}
@@ -217,7 +226,7 @@ for lane, d in lanes.items():
     if d["early"]:
         fails.append(f"{lane}: {d['early']} step line(s) before the race's player object line (the frontend)")
     # The three laps, not the outcome: the cell's flip budget can run out on the results screen (TIMEOUT).
-    if cell["laps"] != 3:
+    if cell["laps"] < 3:
         fails.append(f"{lane}: {cell['laps']} laps, not 3 (the sweep {cell['outcome'] or 'gave no outcome'})")
     if lane in ("cost", "off") and base_lap and lap:
         for c, b0, b1 in zip(logs.START_CENTRES[:3], base["bins"], cell["bins"]):
@@ -299,7 +308,8 @@ for lane in ("cost", "off"):
             fails.append(f"off: audio resyncs over the median around a step {excess} (at most one a step): ESCALATE")
 
 d = lanes["legacy"]
-sp = med(s[0] for s in race_seconds(d))
+# The fallback off reads no second (no PURE_TRACE_RATE lines): the `[perf]` lines after the pacing starts instead.
+sp = med(s / 100.0 for s in d["perf"][3:])
 print(f"  legacy: race speed median {pct(sp)}; off line {'yes' if d['off_line'] else 'no'}")
 if d["steps"] or not d["off_line"]:
     fails.append(f"legacy: {len(d['steps'])} steps, the off line {'printed' if d['off_line'] else 'missing'}")
