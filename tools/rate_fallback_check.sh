@@ -36,7 +36,9 @@ export PURE_ROOT="$PWD"
 . tools/lib.sh
 
 COST=22           # ms a race flip: misses 16.68 ms, holds 33.37 ms
-OFF_FLIP=6700     # lane off: the cost ends here (about 15 s into the race at 29.97 Hz)
+COST_FROM=6250    # the cost starts here, after the standing start (Cross is held from flip 6100; stage 2)
+OFF_FLIP=6900     # lane off: the cost ends here (about 15 s after it started, at 29.97 Hz)
+SOUND_OFF=7000    # the sound lanes' cost ends here
 PACED_FROM=5650   # before the race load (the backend appears at about flip 5700 on this route)
 SPEED=0.97        # the median speed of a held race
 LEGACY_SPEED=0.70
@@ -48,12 +50,14 @@ START_PCT=0.03
 LAP_PCT=0.10
 
 OUT=
+SOUND=0
 usage() {
-  echo "usage: tools/rate_fallback_check.sh [--cost MS] [--out DIR]"
+  echo "usage: tools/rate_fallback_check.sh [--sound] [--cost MS] [--out DIR]"
   exit 2
 }
 while [ $# -gt 0 ]; do
   case $1 in
+    --sound) SOUND=1; shift ;;
     --cost) [ $# -ge 2 ] || usage; COST=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
     -h|--help) usage ;;
@@ -61,6 +65,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 OUT=${OUT:-out/rate_fallback_check}
+[ "$SOUND" = 1 ] && OUT=${OUT%/}-sound
 need_game
 unset PURE_DISPLAY_HZ PURE_DISPLAY_MARGIN PURE_TEST_FRAME_COST_MS PURE_RATE_FALLBACK PURE_SHELL PURE_GE_BACKEND
 BLIND=$(python3 -c 'import sys; sys.path.insert(0, "tools"); from purelib import port; print(*port.BLIND)')
@@ -69,16 +74,28 @@ read -r B_SHELL B_BACKEND <<< "$BLIND"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-echo "rate_fallback_check: lanes none, cost ($COST ms), off (until flip $OFF_FLIP, with sound), legacy;" \
-  "$B_SHELL shell, $B_BACKEND backend, paced from flip $PACED_FROM, out $OUT"
+if [ "$SOUND" = 1 ]; then
+  LANES="sound_none sound_lock sound_period"
+  echo "rate_fallback_check: sound lanes (--sound, PURE_TRACE_AUDIO=1): no cost, the cost $COST ms from flip" \
+    "$COST_FROM to $SOUND_OFF with the lock-byte step, the same with PURE_RATE_FALLBACK=period;" \
+    "$B_SHELL shell, $B_BACKEND backend, paced from flip $PACED_FROM, out $OUT"
+else
+  LANES="none cost off legacy"
+  echo "rate_fallback_check: lanes none, cost ($COST ms from flip $COST_FROM), off (until flip $OFF_FLIP)," \
+    "legacy; $B_SHELL shell, $B_BACKEND backend, paced from flip $PACED_FROM, out $OUT"
+fi
 
-for lane in none cost off legacy; do
+for lane in $LANES; do
   ENV=(PURE_SHELL=$B_SHELL PURE_GE_BACKEND=$B_BACKEND PURE_PACED_FROM=$PACED_FROM PURE_PERF=log PURE_TRACE_RATE=1)
   ARGS=()
   case $lane in
-    cost) ENV+=(PURE_TEST_FRAME_COST_MS=$COST); ARGS=(--frames 6500) ;;  # three laps at 29.97 Hz
-    off) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$OFF_FLIP PURE_TRACE_AUDIO=1); ARGS=(--sound) ;;
-    legacy) ENV+=(PURE_TEST_FRAME_COST_MS=$COST PURE_RATE_FALLBACK=0) ;;
+    cost) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$COST_FROM:0) ;;
+    off) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$COST_FROM:$OFF_FLIP) ;;
+    legacy) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$COST_FROM:0 PURE_RATE_FALLBACK=0) ;;
+    sound_none) ENV+=(PURE_TRACE_AUDIO=1); ARGS=(--sound) ;;
+    sound_lock) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$COST_FROM:$SOUND_OFF PURE_TRACE_AUDIO=1); ARGS=(--sound) ;;
+    sound_period) ENV+=(PURE_TEST_FRAME_COST_MS=$COST:$COST_FROM:$SOUND_OFF PURE_TRACE_AUDIO=1
+                        PURE_RATE_FALLBACK=period); ARGS=(--sound) ;;
   esac
   t0=$SECONDS
   # The previous lane's game may still be shutting down when the sweep looks: it then refuses (exit 2) at once.
@@ -93,6 +110,66 @@ for lane in none cost off legacy; do
   echo "rate_fallback_check: lane $lane: campaign_sweep exit $rc, $((SECONDS - t0)) s," \
     "log $OUT/$lane/single_race-vineta_k.log"
 done
+
+if [ "$SOUND" = 1 ]; then
+  python3 - "$OUT" <<'EOF' | tee "$OUT/summary.txt"
+import os, re, statistics, sys
+
+sys.path.insert(0, "tools")
+from purelib import logs  # noqa: E402
+
+out = sys.argv[1]
+CELL = "single_race-vineta_k"
+STEP_RE = re.compile(r"^\[pure\] race rate: ([\d.]+) Hz -> ([\d.]+) Hz")
+fails = []
+rows = {}
+for lane in ("sound_none", "sound_lock", "sound_period"):
+    paced, sec, steps, per, restarts = False, None, [], {}, 0
+    with open(os.path.join(out, lane, CELL + ".log"), errors="replace") as f:
+        for line in f:
+            if line.startswith(logs.PACED):
+                paced = True
+            m = STEP_RE.match(line)
+            if m:
+                steps.append((float(m[1]), float(m[2]), sec))
+            r = logs.audio_resyncs(line)
+            if r:
+                sec = r[0]
+                if logs.audio_restart(line):
+                    restarts += 1
+                elif paced:
+                    per[r[0]] = r[1]
+    secs = sorted(per)
+    first = steps[0][2] if steps else None
+    last = steps[-1][2] if len(steps) > 1 else None
+    def rate(a, b):
+        xs = [per[s] for s in secs if (a is None or s > a) and (b is None or s <= b)]
+        return (sum(xs) / len(xs) if xs else None), len(xs), sum(xs)
+    before = rate(None, first)
+    during = rate(first, last) if first is not None else (None, 0, 0)
+    after = rate(last, None) if last is not None else (None, 0, 0)
+    windows = [sum(per.get(s, 0) for s in range(st[2] - 1, st[2] + 3)) if st[2] is not None else None
+               for st in steps]
+    rows[lane] = (before, during, after, steps, windows, rate(None, None), restarts)
+    print(f"{lane}: steps {', '.join(f'{a:.2f} -> {b:.2f} Hz (audio second {s})' for a, b, s in steps) or 'none'}; "
+          f"resyncs a second: before {before[0] if before[0] is None else round(before[0], 2)} over {before[1]} s, "
+          f"during {during[0] if during[0] is None else round(during[0], 2)} over {during[1]} s, "
+          f"after {after[0] if after[0] is None else round(after[0], 2)} over {after[1]} s; "
+          f"the race's total {rows[lane][5][2]} over {rows[lane][5][1]} s; in the four audio seconds about each step "
+          f"{windows}; channel restarts {restarts}")
+base = rows["sound_none"][5][0] or 0.0
+for lane in ("sound_lock", "sound_period"):
+    excess = [None if w is None else w - 4 * base for w in rows[lane][4]]
+    ok = len(rows[lane][3]) == 2 and all(e is not None and e <= 1 for e in excess)
+    print(f"{lane}: against the baseline's {base:.2f} a second, the steps' windows over it {excess}: "
+          f"{'clean' if ok else 'not clean'}")
+    if lane == "sound_lock" and not ok:
+        fails.append(f"{lane}: {len(rows[lane][3])} steps, windows over the baseline {excess} (at most 1 a step)")
+print(f"rate_fallback_check: {'FAIL' if fails else 'PASS'} (sound){' (' + '; '.join(fails) + ')' if fails else ''}")
+EOF
+  grep -q '^rate_fallback_check: PASS' "$OUT/summary.txt"
+  exit $?
+fi
 
 python3 - "$OUT" "$SPEED" "$LEGACY_SPEED" "$STEP_BY" "$SETTLE" "$CLOCK_PCT" "$UP_WITHIN" "$START_PCT" "$LAP_PCT" \
   <<'EOF' | tee "$OUT/summary.txt"

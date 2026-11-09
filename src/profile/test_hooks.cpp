@@ -598,7 +598,8 @@ Hooks install(HleRegistrar &hle) {
 static void frame_cost(Runtime &rt, std::uint64_t frame) {
     struct Cost {
         double ms = 0.0;
-        std::uint64_t until = 0u;  // 0: the whole run
+        std::uint64_t from = 0u;   // the first flip with the cost
+        std::uint64_t until = 0u;  // the first flip without it again; 0: the whole run
     };
     static const Cost cost = [] {
         Cost c;
@@ -606,13 +607,23 @@ static void frame_cost(Runtime &rt, std::uint64_t frame) {
         if (v == nullptr || *v == '\0') return c;
         char *end = nullptr;
         c.ms = std::strtod(v, &end);
-        if (end != nullptr && *end == ':') c.until = std::strtoull(end + 1, nullptr, 10);
+        // N:END (task 507), or N:START:END (stage 2: the cost starting after the race's start).
+        if (end != nullptr && *end == ':') {
+            const std::uint64_t a = std::strtoull(end + 1, &end, 10);
+            if (end != nullptr && *end == ':') {
+                c.from = a;
+                c.until = std::strtoull(end + 1, nullptr, 10);
+            } else {
+                c.until = a;
+            }
+        }
         if (!(c.ms > 0.0)) {
             std::cout << "[pure] PURE_TEST_FRAME_COST_MS=" << v << " is not a cost in ms; ignored\n";
             c.ms = 0.0;
             return c;
         }
         std::cout << "[pure] test frame cost: " << c.ms << " ms of busy wait at each race flip";
+        if (c.from != 0u) std::cout << " from flip " << c.from;
         if (c.until != 0u) std::cout << " until flip " << c.until;
         std::cout << " (PURE_TEST_FRAME_COST_MS, a test switch)\n";
         return c;
@@ -625,7 +636,12 @@ static void frame_cost(Runtime &rt, std::uint64_t frame) {
         }
         return;
     }
-    if (!enhancements::race_running(rt.memory())) return;
+    if (frame < cost.from || !enhancements::race_running(rt.memory())) return;
+    static bool began = false;
+    if (!began) {
+        began = true;
+        std::cout << "[pure] test frame cost: on from flip " << frame << " t=" << kernel().now_us() << "\n";
+    }
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(cost.ms);
     while (std::chrono::steady_clock::now() < until) {
     }

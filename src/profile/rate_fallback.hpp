@@ -12,14 +12,18 @@
 // PURE_TRACE_RATE=1 prints the measured seconds it reads in a race.
 #pragma once
 
+#include "psprecomp/guest_memory.hpp"
+
 #include <cstdint>
 
 namespace portablekit::rate_fallback {
 
 // From the end-of-frame routine's GE sync (enhancements.cpp), after E8, E4 and E6: `race` whether the race backend
-// lives, `two_vblanks` whether the game's frame waits two vblanks (+0x116c 0), `full_period` E8's period (the
-// display's in a race at Display, the PSP's otherwise). Sets the kernel's vblank period when the fallback's differs
-// from the kernel's, and prints a line a step.
-void frame(bool race, bool two_vblanks, std::uint64_t full_period);
+// lives, `lock` the address of the frame object's lock byte +0x116c (0 when there is none; 0 there means the game's
+// frame waits two vblanks), `full_period` E8's period (the display's in a race at Display, the PSP's otherwise). Sets
+// the kernel's vblank period when the fallback's differs from the kernel's, prints a line a step, and while stepped
+// to 29.97 Hz holds the lock byte at 0 with the PSP's period (stage 2: the game's own 30-fps cadence; the period of
+// 33366 us under PURE_RATE_FALLBACK=period), putting the byte back at the step up or the race's end.
+void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint64_t full_period);
 
 } // namespace portablekit::rate_fallback

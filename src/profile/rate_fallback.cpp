@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -48,6 +49,18 @@ struct State {
         const bool v = pure::env_on("RATE_FALLBACK", true);
         if (!v) std::cout << "[pure] race rate fallback: off (PURE_RATE_FALLBACK=0)\n";
         return v;
+    }();
+    return on;
+}
+
+// PURE_RATE_FALLBACK=period: the step to 29.97 Hz by the vblank period (33366 us) instead of the lock byte, kept for
+// the comparison of stage 2 only (its sound: docs/timing.md "The race rate fallback (task 507)").
+[[nodiscard]] bool by_period() {
+    static const bool on = [] {
+        const char *v = env("RATE_FALLBACK");
+        const bool p = v != nullptr && std::string(v) == "period";
+        if (p) std::cout << "[pure] race rate fallback: 29.97 Hz by the vblank period (PURE_RATE_FALLBACK=period)\n";
+        return p;
     }();
     return on;
 }
@@ -150,15 +163,24 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
 
 } // namespace
 
-void frame(bool race, bool two_vblanks, std::uint64_t full_period) {
+void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint64_t full_period) {
     static State s;
+    // The lock byte while the step to 29.97 Hz holds it (stage 2): the value it had before, put back at the step up
+    // or the race's end. E4 stores 1 before this call every frame (60 fps), so a held 0 read back here is ours.
+    static std::optional<std::uint8_t> held;
+    const auto release = [&] {
+        if (held && lock != 0u) mem.store8(lock, *held);
+        held.reset();
+    };
     if (!race || !enabled()) {
         if (s.race) {  // the race ended: E8's period again (display_rate sets it only when its own state changes)
             s = State{};
+            release();
             kernel().set_vblank_period_us(full_period);
         }
         return;
     }
+    const bool two_vblanks = !held && lock != 0u && mem.load8(lock) == 0u;
     const perf::Summary &m = perf::last_second();
     if (!s.race) {
         s.race = true;
@@ -180,7 +202,16 @@ void frame(bool race, bool two_vblanks, std::uint64_t full_period) {
         s.seen = m.second;
         measure(s, m, two_vblanks, full_period);
     }
-    const std::uint64_t period = period_of(s.level, full_period);
+    // 29.97 Hz by the lock byte (the default): the PSP's vblank, two of them a frame, as the game's own 30-fps modes
+    // run; by the period (PURE_RATE_FALLBACK=period, for the comparison): one vblank of twice the PSP's period.
+    const bool by_lock = s.level == Level::Half && !by_period() && lock != 0u;
+    if (by_lock) {
+        if (!held) held = mem.load8(lock);
+        mem.store8(lock, 0u);
+    } else if (held) {
+        release();
+    }
+    const std::uint64_t period = by_lock ? kVBlankPeriodUs : period_of(s.level, full_period);
     if (kernel().vblank_period_us() != period) kernel().set_vblank_period_us(period);
 }
 

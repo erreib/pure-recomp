@@ -274,10 +274,11 @@ std::uint64_t display_rate(const psprecomp::GuestMemory *m) {
     return period;
 }
 
-// Task 507: whether the race's frame waits two vblanks (the lock byte +0x116c 0: the 30-fps modes at Original).
-bool two_vblank_frames(const psprecomp::GuestMemory &m) {
+// Task 507: the address of the lock byte +0x116c (0 at Original in the 30-fps modes: two vblanks a frame), 0 when
+// the frame object is not in user RAM.
+std::uint32_t lock_byte(const psprecomp::GuestMemory &m) {
     const std::uint32_t frame = m.load32(kFrameObjectPtr);
-    return frame >= kUserBase && frame + kFreeRunning < kUserEnd && m.load8(frame + kFreeRunning) == 0u;
+    return frame >= kUserBase && frame + kFreeRunning < kUserEnd ? frame + kFreeRunning : 0u;
 }
 
 // All at the end-of-frame routine's GE sync (step 1, before step 5 reads the two fields): E8's period first (it reads
@@ -295,8 +296,9 @@ void wrap_draw_sync(HleRegistrar &hle) {
         if (settings::game_option("sixty_fps") == 1u) sixty_fps(m);
         if (settings::game_option("smooth_flashes") == 1u) smooth_flashes(m);
         // Task 507: after E4 (which sets the lock byte the floor reads), before step 5 waits on the period.
+        // While it holds 29.97 Hz the fallback stores 0 to the lock byte after E4's 1 (stage 2).
         const bool race = race_backend(m);
-        rate_fallback::frame(race, race && two_vblank_frames(m), full_period);
+        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, full_period);
         original(rt, ctx);
     });
 }
