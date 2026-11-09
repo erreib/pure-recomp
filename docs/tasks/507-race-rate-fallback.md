@@ -260,3 +260,30 @@ The environment variables keep the shield check headless: its default on Windows
 
 ## Review
 (Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
+
+## Stage 2 (the review of 2026-11-09)
+PARTIAL accepted, not merged. The escalation on the sound was right. Commit after each numbered item; about 40 turns;
+report PARTIAL with figures rather than iterate.
+
+1. The sound's cause, and the alternative step. The 29.97 Hz step sets the kernel's vblank period to 33366 us; no
+   sound path here has ever run under a vblank longer than 16.7 ms: the game's own 30 fps modes keep the PSP's
+   59.94 Hz vblank and wait two of them a frame through the frame object's byte at +0x116c (E4's `kFreeRunning`).
+   Implement the 29.97 step as that byte instead: while stepped down to 29.97 the period stays at 16683 us and the
+   fallback holds the byte at 0 at the same GE sync (E4's store yields to the fallback while the step holds; E6's
+   Smooth then does nothing at that rate, as in the 30 fps modes at Original: say so in docs/timing.md); at the step
+   up the byte returns to E4's rule. Keep the period variant behind `PURE_RATE_FALLBACK=period` for the comparison.
+   Three paced headless lanes with `--sound` on the race route, resyncs per second from the `[audio]` lines before,
+   during and after the steps: (a) no cost; (b) 22 ms cost, lock-byte step; (c) the same, period step. Table them.
+   Keep the lock-byte step if (b) is at the baseline's level within one resync a step; if neither is clean, report
+   the figures and stop.
+2. The physics bounds. `PURE_TEST_FRAME_COST_MS=N[:START[:END]]` (the cost between flips START and END; the old
+   `:FLIP` is END with START 0). In the check's cost and off lanes start the cost about two seconds after the Cross
+   hold (START about 6250), so the standing start 0 to 1.5 s compares with the none lane. Find why the sweep
+   TIMEOUTs on the results screen at 29.97 Hz and bound the mean lap against the none lane (within 10%).
+3. tools/shield_check.sh and tools/display_rate_check.sh set `PURE_RATE_FALLBACK=0` for their lanes, one header line
+   each saying why; docs/verification.md gets the row for tools/rate_fallback_check.sh. Do not change what those two
+   checks measure.
+4. Verify on this machine: `tools/rate_fallback_check.sh && PURE_SHELL=headless PURE_GE_BACKEND=null
+   tools/shield_check.sh && python3 tools/docs_check.py` (tools/display_rate_check.sh is the Mac's at the review).
+   Result in "## Result, stage 2": Verify's last 20 lines, the three sound lanes' table, the start and lap figures,
+   the window checks, the open questions.
