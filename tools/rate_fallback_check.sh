@@ -219,6 +219,9 @@ def read(lane):
             m = logs.PLAYER_RE.search(line)
             if m and d["player"] is None:
                 d["player"] = int(m[1])
+            m = re.match(r"^\[pure\] test frame cost: on from flip \d+ t=(\d+)", line)
+            if m:
+                d["cost_on"] = int(m[1])
             m = COST_OFF_RE.match(line)
             if m:
                 d["cost_off"] = int(m[2])
@@ -228,6 +231,25 @@ def read(lane):
             if r and d["paced"] and not logs.audio_restart(line):
                 d["resyncs"].append(r)
     d["cell"] = logs.race_cell(os.path.join(out, lane + ".stdout"), os.path.join(out, lane), CELL)
+    # The lap times from the trace's race clock (it restarts each lap): headless on the null backend nothing is drawn,
+    # so the sweep never sees the results panel (its TOTAL label), ends in TIMEOUT at any rate and prints no lap times.
+    times, last = {}, None
+    trace = os.path.join(out, lane, CELL + ".trace.csv")
+    if os.path.exists(trace):
+        import csv
+        with open(trace) as f:
+            for r in csv.DictReader(f):
+                if r["race"] != "1" or r["clock"] in ("", "nan") or r["lap"] in ("", "nan"):
+                    continue
+                lap = int(float(r["lap"])) & 0xFFFF
+                times[lap] = max(times.get(lap, 0.0), float(r["clock"]))
+                last = lap
+    # The clock runs on through the laps (stage 2's first reading took it per lap and was wrong): a lap's time is the
+    # clock at its last row less the clock at the previous lap's. Not yet run against a full lane.
+    done = sorted(k for k in times if last is not None and k < last)
+    ends = [times[k] for k in done]
+    if not d["cell"]["times"]:
+        d["cell"]["times"] = [b - a for a, b in zip([0.0] + ends, ends)][:3]
     return d
 
 
@@ -332,7 +354,15 @@ for lane in ("cost", "off"):
         continue
     down_t = downs[0][3]
     at = clock_at(d["ships"], down_t)
-    if at is not None and at > step_by:
+    # Stage 2: the cost starts after the standing start, so the step is timed from the cost's first flip.
+    on = d.get("cost_on")
+    if on is not None:
+        ro, rd = real_at(d["seconds"], on), real_at(d["seconds"], down_t)
+        took = (rd - ro) / 1000.0 if ro is not None and rd is not None else None
+        print(f"  {lane}: the step down {fmt(took, 1)} s of real time after the cost started")
+        if took is None or took > step_by:
+            fails.append(f"{lane}: the step down {fmt(took, 1)} s after the cost started (over {step_by:g} s)")
+    elif at is not None and at > step_by:
         fails.append(f"{lane}: the step down at race clock {at:.2f} s (after {step_by:g} s)")
     after_t = None
     real_down = real_at(d["seconds"], down_t)

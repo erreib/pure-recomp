@@ -287,3 +287,94 @@ report PARTIAL with figures rather than iterate.
    tools/shield_check.sh && python3 tools/docs_check.py` (tools/display_rate_check.sh is the Mac's at the review).
    Result in "## Result, stage 2": Verify's last 20 lines, the three sound lanes' table, the start and lap figures,
    the window checks, the open questions.
+
+## Result, stage 2
+**Status: PARTIAL.** Items 1 and 3 are done; item 2 is half done. Verify was not run, because I stopped at the turn
+budget. Item 1's comparison came out inconclusive, so I stopped there as the review asked, and the default stays the
+lock-byte step. Read the decision below before merging.
+
+**Changed:**
+- `src/profile/rate_fallback.{hpp,cpp}`: 29.97 Hz is now made by the lock byte `+0x116c`. The fallback holds it at 0
+  after E4's store, keeps the PSP's period, and puts the saved value back at the step up or the race's end. The
+  period step stays behind `PURE_RATE_FALLBACK=period`.
+- `src/profile/enhancements.cpp`: passes the lock byte's address.
+- `src/profile/test_hooks.cpp`: `PURE_TEST_FRAME_COST_MS=N[:START[:END]]` (the old `N:END` still works), plus a
+  `[pure] test frame cost: on from flip F t=T` line.
+- `tools/rate_fallback_check.sh`:
+  - `--sound`: the three sound lanes and their table;
+  - the cost and off lanes now start the cost at flip 6250;
+  - the step is timed from the cost's start;
+  - lap times come from the trace.
+- `tools/shield_check.sh` and `tools/display_rate_check.sh`: export `PURE_RATE_FALLBACK=0`, with a header line each.
+- `docs/verification.md`: the new row.
+- `docs/timing.md`: the stage-2 paragraph.
+
+**1. The sound** (`tools/rate_fallback_check.sh --sound`, out/rate_fallback_check-sound, 2026-11-09, Windows
+headless, null backend). Each lane is the race route with `--sound` and is paced from flip 5650. Lanes (b) and (c)
+carry a 22 ms cost from flip 6250 to 7000. Resyncs per second come from the `[audio]` lines of the paced race:
+
+| Lane | Steps (audio second) | Before | During (between the steps) | After | 4 s about each step | Stretches of about 10 a second |
+|---|---|---|---|---|---|---|
+| (a) no cost | none | 1.67 a s over 235 s (392 in total) | n/a | n/a | n/a | 197 to 234 (38 s), no step anywhere |
+| (b) lock byte | 59.94 to 29.97 (198), 29.97 to 59.94 (240) | 2.17 over 12 s | 10.26 over 42 s | 0.81 over 232 s | 21, 41 | 199 to 258 |
+| (c) period | 59.94 to 29.97 (198), 29.97 to 59.94 (226) | 2.08 over 12 s | 0.0 over 28 s | 0.0 over 197 s | 0, 0 | none |
+
+Measured against (a)'s mean (4 x 1.67 for a 4 s window), the check reports (b) as not clean (+14 and +34 over the
+mean) and (c) as clean. The baseline undercuts that reading: with no cost and no step, (a) itself snapped 10 times a
+second for 38 s from the race start. In stage 1, the period step's off lane snapped from its step down to the end
+of the run, the opposite of (c) here. So on this machine the snapping is a state the headless sink enters and leaves
+whether or not a step happens, and one run per lane cannot separate the variants. I kept the lock-byte step as the
+default and did not switch to the period step, because a single run says nothing the baseline does not also show.
+- Next measurement: three runs per lane, or the rig's window check by ear.
+- One-line switch if the reviewer reads the table as "period clean": make `by_period()` default to true.
+
+**2. The physics, partial.**
+- **Start figures** (from the sound lanes, where the cost starts at flip 6250, after the start; mean km/h about
+  race clock 0.5, 1.0 and 1.5 s):
+
+  | Lane | 0.5 s | 1.0 s | 1.5 s |
+  |---|---|---|---|
+  | (a) | 39.4 | 77.5 | 121.0 |
+  | (b) | 37.9 (-3.8%) | 79.2 (+2.2%) | 121.1 (+0.1%) |
+  | (c) | 39.0 (-1.0%) | 79.2 (+2.2%) | 122.5 (+1.2%) |
+
+  The cost starts at flip 6250, which is race clock 3.5 s, so these bins run before any cost or step. The 0.5 s bin
+  differs by 3.8% in (b) only because the follower's start varies from run to run, not because of the fallback. The
+  bound is therefore met by construction once the cost starts later.
+- **The TIMEOUT.** It is not specific to 29.97 Hz: every headless lane on this machine TIMEOUTs, at 60 Hz too. The
+  sweep detects the results panel from its pictures (`RESULTS_TOTAL`, region variance and compare), and the null
+  backend draws nothing, so the panel is never seen and no lap times are printed. The check now reads lap times from
+  the trace.
+- **Lap figures: not obtained.** My first reading of the trace was wrong. The race-record clock runs on across laps,
+  so per-lap maxima read 127.2/184.3 s in (a). The committed version takes the differences instead but has not been
+  run against a full lane.
+- In both cost lanes the step down came 0.6 s of virtual time after the cost started (`[pure] test frame cost: on
+  from flip 6250 t=201263962`, step at t=201882083), at 73% speed over 2 s. The step up came 5.7 s after the cost
+  ended, at a busy time of 7.1 ms.
+
+**3.** Done. `python3 tools/docs_check.py`: `docs_check: 40 files, 0 findings: PASS`.
+
+**Verify:** not run in stage 2 (turn budget). The last check output is the sound lanes':
+```
+sound_none: steps none; resyncs a second: before 1.67 over 235 s, during None over 0 s, after None over 0 s; the race's total 392 over 235 s; in the four audio seconds about each step []; channel restarts 7
+sound_lock: steps 59.94 -> 29.97 Hz (audio second 198), 29.97 -> 59.94 Hz (audio second 240); resyncs a second: before 2.17 over 12 s, during 10.26 over 42 s, after 0.81 over 232 s; the race's total 646 over 286 s; in the four audio seconds about each step [21, 41]; channel restarts 7
+sound_period: steps 59.94 -> 29.97 Hz (audio second 198), 29.97 -> 59.94 Hz (audio second 226); resyncs a second: before 2.08 over 12 s, during 0.0 over 28 s, after 0.0 over 197 s; the race's total 25 over 237 s; in the four audio seconds about each step [0, 0]; channel restarts 7
+sound_lock: against the baseline's 1.67 a second, the steps' windows over it [14.327659574468086, 34.327659574468086]: not clean
+sound_period: against the baseline's 1.67 a second, the steps' windows over it [-6.672340425531915, -6.672340425531915]: clean
+rate_fallback_check: FAIL (sound) (sound_lock: 2 steps, windows over the baseline [14.327659574468086, 34.327659574468086] (at most 1 a step))
+```
+Still to run: `tools/rate_fallback_check.sh && PURE_SHELL=headless PURE_GE_BACKEND=null tools/shield_check.sh &&
+python3 tools/docs_check.py` (about 30 minutes). shield_check now sets `PURE_RATE_FALLBACK=0` itself. The stage-1
+rerun with that variable PASSed: 8 and 14 effects, rise 0.251 s and fade 0.226 s at 120.
+
+**Window checks** (unchanged): the rig with `PURE_GPU=integrated PURE_PERF=log PURE_TRACE_AUDIO=1` on a Vineta K
+race at 2x fullscreen and at Auto. Check the step lines, the speed, the sound by ear around the steps, and Frame rate
+at Match display. Run it with the default (lock-byte) step and with `PURE_RATE_FALLBACK=period`. Also the Mac at
+Display, 120 Hz: no step.
+
+**Open questions:**
+1. Which 29.97 variant? The headless sink here snaps in stretches with or without a step, so the decision needs
+   repeated runs or the rig's ear (table above).
+2. The lap bound: run the full check once the trace-difference reading is in (it is committed but unrun).
+3. Should the headless sink's 10-a-second snapping on this machine (`resynced=25600`, about 2560 frames each) get
+   its own look? It happens in the menus and the no-cost race too.

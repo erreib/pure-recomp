@@ -404,6 +404,15 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   display's wanted rate is the display's whatever the game's, so after a step the ladder built at the race's start
   stays: at Match display the governor keeps presenting at the display's rate and interpolates the fallen race up
   to it, which should hide the step's lower frame rate, at the blending's cost on a host that was already slow.
+- **Stage 2: 29.97 Hz by the lock byte.** No sound path here had run under a vblank longer than 16.7 ms, so the step
+  to 29.97 Hz now keeps the PSP's period and holds the frame object's lock byte `+0x116c` at 0 (two vblanks a frame,
+  the game's own 30-fps cadence), after E4's store of 1 at the same GE sync, and puts the byte back at the step up or
+  the race's end. E6's Smooth then changes nothing at that rate, as in the 30-fps modes at Original. The period step
+  (33366 us) stays behind `PURE_RATE_FALLBACK=period` for the comparison. The three sound lanes
+  (`tools/rate_fallback_check.sh --sound`, 2026-11-09, Windows headless) did not settle it. The no-cost baseline
+  itself snapped about 10 times a second for 38 s from the race's start (audio seconds 197 to 234). The lock-byte
+  lane did so from its step down to 18 s after its step up (199 to 258), and the period lane not at once. The figures
+  are in task 507's "Result, stage 2".
 - **What it leaves.** A host that cannot hold 29.97 Hz slows as before (the game's dt clamp is 0.067 s: a lower rate
   would change the race). Frame skipping (PortableKit's open PR 44) stays the tool for that host. A display above
   120 Hz at Display (issue 4) steps straight to 59.94, unmeasured.
