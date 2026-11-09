@@ -27,6 +27,8 @@
 # 15.683 ms, which take no step, so Original eases at about 38 steps a second (0.37 to 0.47 s) where the PSP's
 # 16.68 ms frames give 60 (task 107's sighting run). Printed for both: the effects, their medians and ranges, the
 # sweep's outcome and the wall time.
+# Both lanes run with PURE_RATE_FALLBACK=0: the check measures the effect at the rate it names, and a host that cannot
+# hold 119.40 Hz headless would otherwise step the race to 59.94 Hz (task 507), where the effect eases as at Original.
 # Waits up to 600 s while another PureNative runs (one game at a time). Prints `shield_check: PASS ...` or
 # `shield_check: FAIL ...` last; exit 0 only on PASS (2 for a usage error).
 set -u
@@ -62,6 +64,7 @@ if [ -z "$OUT" ]; then
 fi
 need_game
 unset PURE_DISPLAY_HZ PURE_DISPLAY_MARGIN PURE_SHIELD_STEP
+export PURE_RATE_FALLBACK=0
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
