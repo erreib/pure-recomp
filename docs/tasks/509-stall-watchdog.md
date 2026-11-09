@@ -110,7 +110,71 @@ and report the conflict); `Kernel::dump_state` needs a member the pinned kernel 
 an ordinary run (a load longer than five seconds without a flip) and the fix is not a longer default.
 
 ## Result
-(worker fills) Status: | Changed: | Verify output (last 20 lines): | Open questions:
+Status: DONE
+
+Changed:
+- patches/0035-stall-watchdog.patch (new, last in the series; through `tools/patches.sh export`) and its row in
+  patches/README.md. Upstream's fe86456 and 56cb885 as they are: host/kernel/stall_watchdog.{hpp,cpp} (new),
+  `Kernel::dump_state` and the one `stall_watchdog::idle(*this)` call in `Kernel::schedule`'s idle loop (the kernel
+  hunks applied over 0005 and 0030 at an offset, no conflict, no scheduler logic changed), and in hle_media.cpp
+  `note_frame` at `sceDisplaySetFrameBuf`, `note_menu` around `ui::run_menu`, `note_pad` in `sample_ctrl`. Ours
+  differs in the stalled pump only: it calls `active_shell()->pump_events()` (our seam, patch 0004) and stops the run
+  with `present_frame`'s own reason (window closed, or quit from the input script), so the Metal, Vulkan and headless
+  shells all get it; it is installed at the top of `present_frame`, before the backend check. The switch is
+  `PURE_STALL_WATCHDOG` through upstream's own `env("STALL_WATCHDOG")`.
+- The source list: upstream adds stall_watchdog.cpp to `cmake/PortableKit.cmake` (`PORTABLEKIT_HOST_SOURCES`), not to
+  CMakeLists.txt as the brief's May touch says; the file list is in cmake/PortableKit.cmake in our pin too, so the
+  one-line add is there (inside the patch). Flagged for the review.
+- src/profile/test_hooks.cpp: `PURE_TEST_STALL_AT_FLIP=N[:S]` (default 8 s). A wrap of sceDisplaySetFrameBuf around
+  the profile's flip counter: after flip N ran, if the CPU is still with the caller and not in an interrupt, the
+  thread enters `Kernel::wait_host(ctx, none, poll, real_time=true)`, the poll returning 0 once S seconds of real
+  time have passed (else tried at the next flip). Every guest thread is then blocked, so the idle path
+  (`dump_state`, the thread lines with pc/ra/sp) fires, and the watchdog's own thread fires too (its "no frame for X s
+  ... the scheduler last went idle N ms ago" line): both paths from one switch, no busy wait needed. The flip itself is
+  shown; nothing is skipped. Prints `[pure] TEST SWITCH: stall at flip N for S s (...)` and `[pure] stall at flip N:
+  begins` / `ends`. test_hooks.hpp unchanged.
+- tools/stall_watchdog_check.sh (new): three headless lanes of the frontend route to flip 2100 (null backend,
+  unpaced): quiet, stall (`PURE_TEST_STALL_AT_FLIP=400 PURE_STALL_WATCHDOG=2`), off (`=0`). The "within 4 s" bar is
+  read from the watchdog's own "no frame for X s" (real time since the last flip, the stall's start), since
+  run_boot.py's log has no timestamps; the first [stall] line must also follow the stall's begins line. About 25 s.
+- CLAUDE.md (the `[stall]` tag), docs/developing.md (tools row, `PURE_STALL_WATCHDOG=0|N` run-control row,
+  `PURE_TEST_STALL_AT_FLIP` test-switch row), docs/verification.md (the check's row), docs/status.md (the 509 bullet).
+
+Other runs: `tools/build.sh profile` builds with no warning in the patched files or test_hooks.cpp (the warnings the
+build prints are the old getenv/sscanf/fopen ones in other files). A paced headless run of the race route
+(main_menu.txt + single_race.txt to flip 6016, `PURE_PACED_FROM=0`, the default 5 s watchdog, 199 s): 0 `[stall]`
+lines, so the loads through the race start go under five seconds without a flip and the default stands. The stall
+lane's dump lists user_main and 'Main thread' in the host wait, 'TRC Reset System' asleep, snd_tick_timer_thread,
+readThread and soundThread in delays, with pc/ra/sp each.
+
+Verify output (last 20 lines, `tools/verify_task.sh 509`, git apply's whitespace warnings for 0004/0007/0034 removed):
+```
+verify 509: tools/patches.sh check && tools/stall_watchdog_check.sh && python3 tools/docs_check.py
+ok: 34 patch(es) reproduce vendor/portablekit at 8b0c3fe
+stall_watchdog_check: the frontend route to flip 2100, headless, out out/stall_watchdog_check
+stall_watchdog_check: lane quiet: run_boot exit 0, 3 s
+stall_watchdog_check: lane stall: run_boot exit 0, 11 s
+stall_watchdog_check: lane off: run_boot exit 0, 11 s
+stall_watchdog_check: quiet: PASS (0 [stall] lines)
+stall_watchdog_check: stall: PASS (13 [stall] lines, the first 2.007 s after the last frame)
+stall_watchdog_check: off: PASS (0 [stall] lines)
+stall_watchdog_check: PASS
+docs_check: 40 files, 0 findings: PASS
+verify 509: PASS
+```
+(34 patches: the series has a gap in its numbers, and 0035-stall-watchdog is the last file.)
+
+Window checks (not run, Erik's screen):
+- The rig: a Vulkan window with `PURE_TEST_STALL_AT_FLIP=3000` (the title screen; `:30` for a longer stall): the
+  `[stall]` lines on stderr, and the window's close button ending the run during the stall ("[stall] the window was
+  closed while the game stalled; stopping").
+- The Esc menu held open for 10 s in a race: no `[stall]` line (upstream's `note_menu`, not runnable headless).
+
+Open questions:
+- cmake/PortableKit.cmake vs the brief's CMakeLists.txt (above): the review should confirm the one-line source add
+  there is fine.
+- The headless shell's `quit` during a stall: the pump runs only from the idle loop (upstream's design), so a stall
+  with a guest thread spinning (not idle) still ignores the close, as upstream does.
 
 ## Review
 (Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:

@@ -7,6 +7,7 @@
 #include "kernel/kernel.hpp"
 #include "profile.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -505,12 +506,83 @@ std::uint32_t unlock_all_start() {
     return unlock_all ? 1u : 0u;
 }
 
+// --- PURE_TEST_STALL_AT_FLIP=N[:S] ---------------------------------------------------------------------------------
+// README.md: (task 509) at flip N the flipping thread stops for S seconds of real time (default 8), then the game goes
+// on: the flip itself is shown, and right after it the thread waits in the kernel (a host wait that lets real time
+// pass, so every guest thread is blocked and the scheduler idles), so no frame comes for S seconds. Both of the stall
+// watchdog's paths fire (patch 0035: the idle loop's `Kernel::dump_state` and its own thread's no-frame line). Prints
+// `[pure] TEST SWITCH: stall at flip N for S s` at start and `[pure] stall at flip N: begins` / `ends` around it. For
+// tools/stall_watchdog_check.sh, never for play.
+//
+// The wait is begun from a wrap of sceDisplaySetFrameBuf around the profile's flip counter, after the flip ran, and
+// only when the flip left the CPU with the thread that called it (outside an interrupt); otherwise it is tried at the
+// next flip. The wait returns sceDisplaySetFrameBuf's 0.
+constexpr std::uint32_t kNidSetFrameBuf = 0x289D82FEu;
+
+struct StallAtFlip {
+    std::uint64_t at = 0u;
+    double seconds = 8.0;
+    bool pending = false;
+    bool done = false;
+};
+
+StallAtFlip &stall_at_flip() {
+    static StallAtFlip value = [] {
+        StallAtFlip s;
+        const char *text = portablekit::env("TEST_STALL_AT_FLIP");
+        if (text == nullptr || *text == '\0') return s;
+        char *end = nullptr;
+        s.at = std::strtoull(text, &end, 10);
+        if (end != nullptr && *end == ':') s.seconds = std::atof(end + 1);
+        if (s.seconds <= 0.0) s.seconds = 8.0;
+        return s;
+    }();
+    return value;
+}
+
+void stall_at_flip_start(HleRegistrar &hle) {
+    const StallAtFlip &s = stall_at_flip();
+    if (s.at == 0u) return;
+    std::cout << "[pure] TEST SWITCH: stall at flip " << s.at << " for " << s.seconds
+              << " s (PURE_TEST_STALL_AT_FLIP: the flipping thread waits that long in real time after the flip; a "
+                 "check instrument for the stall watchdog, never for play)" << std::endl;
+    static HleFunction original = hle.bound_function("sceDisplay", kNidSetFrameBuf);
+    if (!original) return;
+    hle.bind("sceDisplay", kNidSetFrameBuf, [](Runtime &rt, AllegrexContext &ctx) {
+        const SceUID caller = kernel().current_uid();
+        original(rt, ctx);
+        StallAtFlip &st = stall_at_flip();
+        if (!st.pending || rt.stopped() || kernel().in_interrupt() || kernel().current_uid() != caller) return;
+        st.pending = false;
+        st.done = true;
+        const std::uint64_t at = st.at;
+        const auto until = std::chrono::steady_clock::now() +
+                           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                               std::chrono::duration<double>(st.seconds));
+        std::cout << "[pure] stall at flip " << at << ": begins" << std::endl;
+        kernel().wait_host(
+            ctx, std::nullopt,
+            [until, at](bool) -> std::optional<std::uint32_t> {
+                if (std::chrono::steady_clock::now() < until) return std::nullopt;
+                std::cout << "[pure] stall at flip " << at << ": ends" << std::endl;
+                return 0u;
+            },
+            true);
+    });
+}
+
+void stall_at_flip_note(std::uint64_t frame) {
+    StallAtFlip &s = stall_at_flip();
+    if (s.at != 0u && !s.done && frame >= s.at) s.pending = true;
+}
+
 } // namespace
 
 Hooks install(HleRegistrar &hle) {
     race_clock_start(hle);
     no_damage_start();
     wrap_call_traces(hle);
+    stall_at_flip_start(hle);
     Hooks hooks;
     hooks.gpi = unlock_all_start();
     return hooks;
@@ -521,6 +593,7 @@ void flip(Runtime &rt, std::uint64_t frame) {
     trace_rand(rt, frame);
     watch_words(rt, frame);
     vfpu_dot();
+    stall_at_flip_note(frame);
     static const bool watch = env_on("WATCH_SHIP"), no_damage = env_on("TEST_NO_DAMAGE"), grid = env_on("WATCH_GRID");
     watch_rand(rt, frame);
     if (watch || no_damage || grid) {

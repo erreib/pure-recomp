@@ -1,0 +1,405 @@
+diff --git a/cmake/PortableKit.cmake b/cmake/PortableKit.cmake
+index 86c9840..3d67ee9 100644
+--- a/cmake/PortableKit.cmake
++++ b/cmake/PortableKit.cmake
+@@ -56,6 +56,7 @@ set(PORTABLEKIT_HOST_SOURCES
+     host/kernel/rtc_time.cpp
+     host/kernel/load_trace.cpp
+     host/kernel/fast_loading.cpp
++    host/kernel/stall_watchdog.cpp
+     host/kernel/load_detector.cpp
+     host/kernel/iso_image.cpp
+     host/hle/hle_common.cpp
+diff --git a/host/hle/hle_media.cpp b/host/hle/hle_media.cpp
+index 26b25c6..5189911 100644
+--- a/host/hle/hle_media.cpp
++++ b/host/hle/hle_media.cpp
+@@ -4,6 +4,7 @@
+ // mixing themselves live under gpu/ and audio/.
+ #include "../profile.hpp"
+ #include "hle_common.hpp"
++#include "kernel/stall_watchdog.hpp"
+ #include "kernel/fast_loading.hpp"
+ #include "kernel/load_trace.hpp"
+ 
+@@ -297,6 +298,19 @@ std::uint64_t frame_start_us(std::uint64_t latest_vblank_us) {
+ }
+ 
+ void present_frame(Runtime &rt) {
++    static const bool pump_set = [&rt] {
++        // A stalled game still answers closing the window and SIGTERM (and,
++        // headless, a quit in the input script), whichever shell shows it.
++        stall_watchdog::set_stalled_pump([&rt] {
++            host::Shell *shell = active_shell();
++            if (shell != nullptr && !shell->pump_events()) {
++                std::cerr << "[stall] the window was closed while the game stalled; stopping" << std::endl;
++                rt.stop(shell->has_window() ? "window closed" : "quit from the input script");
++            }
++        });
++        return true;
++    }();
++    (void)pump_set;
+     load_trace::note_flip();
+     // Overlays are swapped between frames; re-check before drawing the next one.
+     revalidate_overlays(rt);
+@@ -400,7 +414,9 @@ void present_frame(Runtime &rt) {
+             // still while it runs in here, and the device stops playing.
+             shell->pause_interpolation();
+             audio::AudioSink::instance().set_paused(true);
++            stall_watchdog::note_menu(true);
+             const bool keep_playing = ui::run_menu();
++            stall_watchdog::note_menu(false);
+             audio::AudioSink::instance().set_paused(false);
+             // Resume at normal speed rather than racing to make up the pause,
+             // and keep the pause out of the frame statistics.
+@@ -434,6 +450,7 @@ CtrlSample sample_ctrl() {
+         if (!at_flip) shell->sample_pad();
+         const host::PadState pad = shell->pad();
+         sample.buttons = pad.buttons;
++        stall_watchdog::note_pad(sample.buttons);
+         fast_loading::note_buttons(sample.buttons != 0u);
+         sample.analog_x = pad.analog_x;
+         sample.analog_y = pad.analog_y;
+@@ -591,6 +608,7 @@ void register_display_ctrl(HleRegistrar &hle) {
+         media().display.buffer_width = arg(ctx, 1);
+         media().display.pixel_format = arg(ctx, 2);
+         trace_pacing("sceDisplaySetFrameBuf");
++        stall_watchdog::note_frame();
+         present_frame(rt);
+         kernel().finish(ctx, 0u);
+     });
+diff --git a/host/kernel/kernel.cpp b/host/kernel/kernel.cpp
+index 74210c8..4238173 100644
+--- a/host/kernel/kernel.cpp
++++ b/host/kernel/kernel.cpp
+@@ -2,6 +2,7 @@
+ #include "kernel.hpp"
+ 
+ #include "kernel/fast_loading.hpp"
++#include "kernel/stall_watchdog.hpp"
+ #include "kernel/load_trace.hpp"
+ #include "perf/frame_stats.hpp"
+ #include "settings/settings.hpp"
+@@ -9,6 +10,7 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstdio>
+ #include <cstdlib>
+ #include <iostream>
+ #include <thread>
+@@ -419,6 +421,7 @@ void Kernel::schedule(AllegrexContext &ctx) {
+             return;
+         }
+ 
++        stall_watchdog::idle(*this);
+         const auto next = next_event_us();
+         if (!next || idle_vblanks_ > kIdleVBlankLimit) {
+             std::string report = "PSP scheduler deadlock: no runnable thread";
+@@ -439,6 +442,65 @@ void Kernel::schedule(AllegrexContext &ctx) {
+     }
+ }
+ 
++void Kernel::dump_state(std::ostream &out) const {
++    const auto hex = [](std::uint32_t value) {
++        char text[16];
++        std::snprintf(text, sizeof(text), "0x%08X", value);
++        return std::string(text);
++    };
++    const auto real_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
++                                                                   pacing_real_base_)
++                             .count();
++    out << "[stall] clock " << now_us_ << " us, next vblank " << next_vblank_us_ << " us, vblanks " << vblank_count_
++        << ", idle vblanks " << idle_vblanks_ << ", current thread " << current_uid_ << ", interrupts "
++        << (interrupts_enabled_ ? "on" : "off") << " (" << pending_interrupts_.size() << " pending"
++        << (interrupt_active_ ? ", one running" : "") << "), dispatch " << (dispatch_enabled_ ? "on" : "off")
++        << "\n[stall] pacing " << (pacing_fast_ ? "fast loading" : "normal");
++    if (pacing_started_)
++        out << ", " << (now_us_ - pacing_virtual_base_) / 1000.0 << " ms emulated against " << real_ms
++            << " ms real since its base";
++    else
++        out << ", not started (unpaced, or just resynchronised)";
++    out << "\n";
++    for (const auto &[uid, thread] : threads_) {
++        out << "[stall] thread " << uid << " '" << thread->name << "' " << status_name(thread->status) << " prio "
++            << thread->priority << " pc " << hex(thread->context.pc) << " ra " << hex(thread->context.gpr[31])
++            << " sp " << hex(thread->context.gpr[29]);
++        if (thread->status == ThreadStatus::Waiting) {
++            const WaitState &wait = thread->wait;
++            out << " waits " << wait_name(wait.type) << " object " << wait.object << " value " << hex(wait.value)
++                << " mode " << wait.mode;
++            if (wait.deadline_us)
++                out << " deadline " << (*wait.deadline_us >= now_us_ ? "+" : "-")
++                    << (*wait.deadline_us >= now_us_ ? *wait.deadline_us - now_us_ : now_us_ - *wait.deadline_us)
++                    << " us";
++            switch (wait.type) {
++            case WaitType::Semaphore:
++                if (const auto it = semaphores.find(wait.object); it != semaphores.end())
++                    out << " (sema '" << it->second.name << "' count " << it->second.count << "/"
++                        << it->second.max_count << ", " << it->second.waiters.size() << " waiting)";
++                break;
++            case WaitType::EventFlag:
++                if (const auto it = event_flags.find(wait.object); it != event_flags.end())
++                    out << " (flag '" << it->second.name << "' pattern " << hex(it->second.pattern) << ", "
++                        << it->second.waiters.size() << " waiting)";
++                break;
++            case WaitType::Mutex:
++                if (const auto it = mutexes.find(wait.object); it != mutexes.end())
++                    out << " (mutex '" << it->second.name << "' owner " << it->second.owner << " count "
++                        << it->second.lock_count << ")";
++                break;
++            case WaitType::Mailbox:
++                if (const auto it = mailboxes.find(wait.object); it != mailboxes.end())
++                    out << " (mailbox '" << it->second.name << "' " << it->second.messages.size() << " messages)";
++                break;
++            default: break;
++            }
++        }
++        out << "\n";
++    }
++}
++
+ void Kernel::advance_clock(std::uint64_t target_us) {
+     if (target_us <= now_us_) return;
+     const std::uint64_t step_us = target_us - now_us_;
+diff --git a/host/kernel/kernel.hpp b/host/kernel/kernel.hpp
+index a252a5e..71c78ca 100644
+--- a/host/kernel/kernel.hpp
++++ b/host/kernel/kernel.hpp
+@@ -8,6 +8,7 @@
+ #include <cstdint>
+ #include <deque>
+ #include <functional>
++#include <iosfwd>
+ #include <map>
+ #include <memory>
+ #include <optional>
+@@ -261,6 +262,9 @@ public:
+     // after the game was paused, so it resumes at normal speed rather than
+     // racing to make up the pause.
+     void resync_real_time() noexcept { pacing_started_ = false; }
++    // Every thread, what it waits for and where, the objects waited on, the
++    // clock and the pacing, one line each (kernel/stall_watchdog.hpp).
++    void dump_state(std::ostream &out) const;
+     // The moment of real time the hold to real time maps `virtual_us` of
+     // emulated time to; empty while emulated time is not held to real time,
+     // a load running fast included (kernel/fast_loading.hpp).
+diff --git a/host/kernel/stall_watchdog.cpp b/host/kernel/stall_watchdog.cpp
+new file mode 100644
+index 0000000..7889c69
+--- /dev/null
++++ b/host/kernel/stall_watchdog.cpp
+@@ -0,0 +1,166 @@
++#include "kernel/stall_watchdog.hpp"
++
++#include "kernel/kernel.hpp"
++#include "profile.hpp"
++
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <sstream>
++#include <thread>
++
++namespace portablekit::stall_watchdog {
++namespace {
++
++using Clock = std::chrono::steady_clock;
++constexpr std::int64_t kRepeatMs = 30000;
++constexpr std::size_t kPadHistory = 16u;
++
++std::int64_t now_ms() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
++}
++
++// <prefix>_STALL_WATCHDOG: 0 or off turns it off; a number of seconds
++// replaces the five.
++std::int64_t stall_limit_ms() {
++    static const std::int64_t value = [] {
++        const char *text = portablekit::env("STALL_WATCHDOG");
++        if (text == nullptr || *text == '\0') return std::int64_t{5000};
++        if (std::strcmp(text, "off") == 0) return std::int64_t{0};
++        const double seconds = std::atof(text);
++        return seconds > 0.0 ? static_cast<std::int64_t>(seconds * 1000.0) : std::int64_t{0};
++    }();
++    return value;
++}
++
++bool enabled() { return stall_limit_ms() > 0; }
++
++struct State {
++    std::atomic<std::int64_t> last_frame_ms{0};
++    std::atomic<std::uint64_t> frames{0};
++    std::atomic<bool> menu{false};
++    std::atomic<std::int64_t> last_idle_ms{0};
++    // Pad words and when they were handed over, written by the main thread
++    // only; the watchdog thread's reads may be torn, which a dump can bear.
++    std::array<std::atomic<std::uint32_t>, kPadHistory> pad{};
++    std::array<std::atomic<std::int64_t>, kPadHistory> pad_ms{};
++    std::atomic<std::uint64_t> pads{0};
++    std::atomic<std::uint32_t> last_pad{0xFFFFFFFFu};
++    // Main thread only.
++    std::function<void()> pump;
++    std::int64_t pumped_ms{0};
++    std::int64_t dumped_ms{0};
++    std::uint64_t dumped_frames{~0ull};
++    // The watchdog thread's.
++    std::int64_t reported_ms{0};
++    std::uint64_t reported_frames{~0ull};
++};
++
++State &state() {
++    static State value;
++    return value;
++}
++
++// Frames are what the watchdog waits for; a stall is time without one.
++std::int64_t stalled_ms(const State &s, std::int64_t now) {
++    if (s.menu.load() || s.frames.load() == 0u) return 0;
++    return now - s.last_frame_ms.load();
++}
++
++std::string pad_history(const State &s, std::int64_t now) {
++    std::ostringstream out;
++    const std::uint64_t count = s.pads.load();
++    out << "[stall] last pad words handed to the game (newest first; only changes are kept):";
++    for (std::uint64_t i = 0; i < kPadHistory && i < count; ++i) {
++        const std::size_t slot = static_cast<std::size_t>((count - 1u - i) % kPadHistory);
++        out << " 0x" << std::hex << s.pad[slot].load() << std::dec << "@-" << (now - s.pad_ms[slot].load()) << "ms";
++    }
++    return out.str();
++}
++
++void watch() {
++    State &s = state();
++    for (;;) {
++        std::this_thread::sleep_for(std::chrono::seconds(1));
++        const std::int64_t now = now_ms();
++        const std::int64_t stalled = stalled_ms(s, now);
++        if (stalled < stall_limit_ms()) continue;
++        const std::uint64_t frames = s.frames.load();
++        if (frames == s.reported_frames && now - s.reported_ms < kRepeatMs) continue;
++        s.reported_frames = frames;
++        s.reported_ms = now;
++        std::ostringstream out;
++        out << "[stall] no frame for " << stalled / 1000.0 << " s after " << frames << " frames; the scheduler "
++            << (s.last_idle_ms.load() == 0 ? std::string("never went idle")
++                                           : "last went idle " + std::to_string(now - s.last_idle_ms.load()) +
++                                                 " ms ago")
++            << "\n"
++            << pad_history(s, now) << "\n";
++        std::cerr << out.str() << std::flush;
++    }
++}
++
++void start_thread() {
++    static const bool started = [] {
++        std::thread(watch).detach();
++        return true;
++    }();
++    (void)started;
++}
++
++} // namespace
++
++void note_frame() {
++    if (!enabled()) return;
++    State &s = state();
++    s.last_frame_ms.store(now_ms());
++    if (s.frames.fetch_add(1u) == 0u) start_thread();
++}
++
++void note_menu(bool open) {
++    if (!enabled()) return;
++    State &s = state();
++    s.menu.store(open);
++    s.last_frame_ms.store(now_ms());
++}
++
++void note_pad(std::uint32_t buttons) {
++    if (!enabled()) return;
++    State &s = state();
++    if (s.last_pad.exchange(buttons) == buttons) return;
++    const std::uint64_t index = s.pads.load();
++    const std::size_t slot = static_cast<std::size_t>(index % kPadHistory);
++    s.pad[slot].store(buttons);
++    s.pad_ms[slot].store(now_ms());
++    s.pads.store(index + 1u);
++}
++
++void set_stalled_pump(std::function<void()> pump) { state().pump = std::move(pump); }
++
++void idle(const Kernel &kernel) {
++    if (!enabled()) return;
++    State &s = state();
++    const std::int64_t now = now_ms();
++    s.last_idle_ms.store(now);
++    const std::int64_t stalled = stalled_ms(s, now);
++    if (stalled < stall_limit_ms()) return;
++    if (s.pump && now - s.pumped_ms >= 100) {
++        s.pumped_ms = now;
++        s.pump();
++    }
++    const std::uint64_t frames = s.frames.load();
++    if (frames == s.dumped_frames && now - s.dumped_ms < kRepeatMs) return;
++    s.dumped_frames = frames;
++    s.dumped_ms = now;
++    std::ostringstream out;
++    out << "[stall] no frame for " << stalled / 1000.0 << " s after " << frames
++        << " frames, and no guest thread can run. The emulated PSP:\n";
++    kernel.dump_state(out);
++    out << pad_history(s, now) << "\n";
++    std::cerr << out.str() << std::flush;
++}
++
++} // namespace portablekit::stall_watchdog
+diff --git a/host/kernel/stall_watchdog.hpp b/host/kernel/stall_watchdog.hpp
+new file mode 100644
+index 0000000..aa7009c
+--- /dev/null
++++ b/host/kernel/stall_watchdog.hpp
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <cstdint>
++#include <functional>
++
++namespace portablekit {
++class Kernel;
++}
++
++// The stall watchdog: when the game has shown no new frame for five seconds
++// outside the paused menu, says what the emulated PSP is doing, on stderr
++// and flushed, since a stalled game on a handheld cannot be attached to.
++//
++// - From the scheduler's idle loop, which is where the main thread waits
++//   when every guest thread is blocked: every thread's state, what it waits
++//   for, its pc and ra, the objects waited on, the clock and the pacing
++//   (Kernel::dump_state). Once when the stall is noticed and again every 30
++//   seconds while it lasts.
++// - From a thread of its own, for a stall anywhere else: how long since the
++//   last frame, when the scheduler last went idle, and the last pad words
++//   handed to the game.
++//
++// <prefix>_STALL_WATCHDOG=0 turns it off; =N waits N seconds instead of five.
++namespace portablekit::stall_watchdog {
++
++// The game flipped its framebuffer.
++void note_frame();
++// The paused menu opened (true) or closed; no frames come meanwhile.
++void note_menu(bool open);
++// A pad sample handed to the game.
++void note_pad(std::uint32_t buttons);
++// The scheduler found nothing to run. On the main thread.
++void idle(const Kernel &kernel);
++
++// Called from idle() about ten times a second while a stall lasts: the
++// window's events are otherwise only read when the game flips, so a stalled
++// game would ignore closing the window and SIGTERM (which SDL turns into a
++// quit event). Set once by whoever owns the window.
++void set_stalled_pump(std::function<void()> pump);
++
++} // namespace portablekit::stall_watchdog

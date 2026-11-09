@@ -211,9 +211,11 @@ after a change that moves or renames a file, a tool or a patch.
 
 ## Next
 
-- Briefed 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as a patch of ours (every guest
-  thread's state after five seconds without a frame, the window closing while the game stalls), for players' hang
-  reports.
+- Done 2026-11-09 (task branch, to review): [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
+  0035-stall-watchdog (upstream fe86456 and 56cb885; the stalled pump through our shell seam): `[stall]` lines with
+  every guest thread's state after five seconds without a frame (`PURE_STALL_WATCHDOG=0|N`), the window's close
+  answered while the game stalls; `PURE_TEST_STALL_AT_FLIP=N[:S]` makes a stall, `tools/stall_watchdog_check.sh`
+  checks it headless. The window checks (close during a stall on the rig, the Esc menu held open) are Erik's.
 - The audit's cleanup (docs/history/audit-2026-10-19.md): 092 docs, 093 src, 094 tools and 095 patches (29 now)
   merged 2026-10-19, and the doc lines 094 and 095 owed applied the same day. The screen batch (task 097) ran on the Mac
   2026-10-19: every row PASS, the gerec recordings fresh, one tool defect found and fixed (the sound probe was void
