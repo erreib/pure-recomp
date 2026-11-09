@@ -36,7 +36,8 @@ export PURE_ROOT="$PWD"
 . tools/lib.sh
 
 COST=22           # ms a race flip: misses 16.68 ms, holds 33.37 ms
-COST_FROM=6250    # the cost starts here, after the standing start (Cross is held from flip 6100; stage 2)
+COST_FROM=6700    # the cost starts here: the race clock has run 3 to 8 s by then (its start flip varies by run; at
+                  # 6250 one run stepped at race clock 0.82 s, inside the standing start the bins read)
 OFF_FLIP=6900     # lane off: the cost ends here (about 15 s after it started, at 29.97 Hz)
 SOUND_OFF=7000    # the sound lanes' cost ends here
 PACED_FROM=5650   # before the race load (the backend appears at about flip 5700 on this route)
