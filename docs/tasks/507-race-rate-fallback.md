@@ -1,6 +1,6 @@
 # 507: The race drops to a lower rate instead of slowing down (GitHub issue 1)
 
-Milestone: weak machines (GitHub issue 1) | Branch: task/507-race-rate-fallback from batch/m2 | Status: OPEN
+Milestone: weak machines (GitHub issue 1) | Branch: task/507-race-rate-fallback from batch/m2 | Status: MERGED 2026-11-10 (700bc00; PARTIAL: a 60 Hz display and the Mac unmeasured)
 
 ## Goal
 GitHub issue 1 (an i7-6600U with HD 520) and its comments (two ROG Ally owners, 2026-10-30 and 2026-10-31) describe
@@ -259,7 +259,50 @@ The environment variables keep the shield check headless: its default on Windows
 4. docs/verification.md should list `tools/rate_fallback_check.sh`. That file is outside "May touch".
 
 ## Review
-(Fable fills) Verify rerun: | Spot-read: | Merged: | Notes:
+**Verify rerun:** on the branch at 82aa7ed (batch/m2 merged in, the tree the merge produces), the rig, 2026-11-10,
+after nine runs that each found something (the stage 3 section and docs/timing.md "Stage 3"):
+`tools/rate_fallback_check.sh && PURE_SHELL=headless PURE_GE_BACKEND=null tools/shield_check.sh && python3
+tools/docs_check.py` (display_rate_check cannot run on Windows: the Mac's).
+```
+lane none: the sweep TIMEOUT, laps 3 (63.34, 60.36, 67.88; mean 63.86 s), contacts 40; start 39.5 / 77.6 / 121.0 / 162.1 km/h; race speed median 99.9% over 214 s; steps 0
+lane cost: the sweep TIMEOUT, laps 7 (74.56, 58.26, 81.74; mean 71.52 s), contacts 67; start 39.5 / 77.6 / 121.0 / 162.1 km/h; race speed median 100.0% over 411 s; steps 1
+  step 59.94 Hz -> 29.97 Hz (speed 60% over 2 s) at t=209906606, race clock 8.73 s
+  against none: start 0.0% / 0.0% / 0.0%, mean lap 12.0% with 67 contacts against 40 (the follower's, not the physics: the header)
+lane off: the sweep TIMEOUT, laps 4 (68.45, 60.45, 58.96; mean 62.62 s), contacts 45; start 39.5 / 77.6 / 121.0 / 162.1 km/h; race speed median 99.9% over 229 s; steps 2
+  step 59.94 Hz -> 29.97 Hz (speed 79% over 2 s) at t=209339384, race clock 8.16 s
+  step 29.97 Hz -> 59.94 Hz (cost 7.4 ms a frame over 5 s) at t=244925223, race clock 43.73 s
+  against none: start 0.0% / 0.0% / 0.0%, mean lap -1.9% with 45 contacts against 40 (the follower's, not the physics: the header)
+lane legacy: the sweep TIMEOUT, laps 3 (59.09, 59.87, 61.77; mean 60.24 s), contacts 42; start 39.5 / 77.6 / 121.0 / 162.1 km/h; race speed median - over 0 s; steps 0
+  cost: the step down 2.1 s of real time after the cost started
+  cost: the step down at race clock 8.73 s; after it (from 2 s on) speed median 100.0%, the race clock 1.0001 s a real second over 400.2 s
+  off: the step down 1.1 s of real time after the cost started
+  off: the step down at race clock 8.16 s; after it (from 2 s on) speed median 100.0%, the race clock 0.9996 s a real second over 26.5 s
+  off: the cost ended at race clock 38.45 s, the step up 5.3 s of real time later
+  off: the game at 59.9 fps after the step up
+  legacy: race speed median 63.0%; off line yes
+rate_fallback_check: PASS
+shield_check: PASS (lanes 0 and 1: 4 and 8 effects, median life 5.372 and 5.226 s, rise 0.409 and 0.251 s, fade 0.383 and 0.230 s)
+docs_check: 40 files, 0 findings: PASS
+verify rc=0
+```
+**Spot-read:** `src/profile/rate_fallback.cpp` whole (the rule, the lock byte and the countdown, the probe),
+`enhancements.cpp`'s call site, the check's verdict. The worker's stages 1 and 2 stand; the planning session's
+stage 3 changed the step-up rule, the step-down bar at the display's rate, the countdown release and the check's
+reading of host stalls and lap times (the commits d39efc0 to 82aa7ed on the branch, each with its why).
+**Merged:** batch/m2 700bc00, 2026-11-10; the release zip of the same day is built from it (out/release-windows/dist,
+not committed) for Erik's test and for issue 4's reporter.
+**Notes:**
+- The rig's two window cases are measured: the UHD 630 at 2x fullscreen holds 30 fps at full speed with clean sound
+  (run four: 143 s at speed 0.997 or better); the RTX 3080 at Display holds 99.49 Hz (12 race seconds after the fix,
+  busy 7.3 ms). Unmeasured: a 60 Hz display (the probe's case), the Mac at 120 Hz, the Allys at 120 Hz (issue 1).
+- The one-second stall question is answered by the stall filter: a second whose longest frame took over 100 ms is
+  not counted, so a loading hiccup or a shader compile no longer steps a strong host down.
+- The sound at a lowered rate is clean by Erik's ear and the trace (the lock-byte step); the period variant stays
+  behind `PURE_RATE_FALLBACK=period` for a comparison nobody needs yet.
+- The lap times of the check measure the sweep's follower (3 steering reads a second at 30 fps), not the physics:
+  printed with their contacts, bounded at 50%. The physics beyond the standing start is play.
+- The rig is Erik's desktop: three of the nine Verify runs were voided by host load (a HookshotBuilder build, the
+  desktop's background apps). The check prints a stall-caused step pair instead of failing on it.
 
 ## Stage 2 (the review of 2026-11-09)
 PARTIAL accepted, not merged. The escalation on the sound was right. Commit after each numbered item; about 40 turns;
