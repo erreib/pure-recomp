@@ -13,8 +13,11 @@
 # fallback's reading of each measured second, `[pure] race rate second N: speed ... real_ms=R t=T`), each in
 # <out>/<lane>/:
 #   none   no cost: PASS when no `[pure] race rate:` step line and the paced race's median speed is at least SPEED.
-#          A step here is the host, not the code (a build on the machine took the guest from 5 to 13 ms a frame and
-#          stalled it for 974 ms once, 2026-11-10): the run is rerun on a quiet machine.
+#          Every lane: a step down whose two seconds hold one under half speed is a host stall (the rig's desktop
+#          stalls the guest for 0.2 to 1 s now and then: a build, a background app), which the fallback answers as
+#          designed; it is printed, not failed, when the step back up follows within UP_WITHIN s and the game runs
+#          at 60 fps again after it (the median `game` of the five seconds after a step up at least 50: the held
+#          frames ran the flash countdown negative once and the race stayed at 30, 2026-11-10).
 #   cost   PURE_TEST_FRAME_COST_MS=COST: one step, 59.94 Hz -> 29.97 Hz, by race clock STEP_BY s (before the race
 #          clock runs counts), after it a median speed of at least SPEED and the game clock within CLOCK_PCT of real
 #          time (the race records' clock against the trace lines' real_ms, from SETTLE s after the step), no step up.
@@ -37,10 +40,11 @@ export PURE_ROOT="$PWD"
 . tools/env.sh
 . tools/lib.sh
 
-COST=22           # ms a race flip: misses 16.68 ms, holds 33.37 ms
+COST=18           # ms a race flip: misses 16.68 ms (the guest's own 5 to 7 ms on top), holds 33.37 ms with 15 ms of
+                  # room (at 22 the room was 11 ms, under the guest's 12 ms stretches: the hold then read 96%)
 COST_FROM=6700    # the cost starts here: the race clock has run 3 to 8 s by then (its start flip varies by run; at
                   # 6250 one run stepped at race clock 0.82 s, inside the standing start the bins read)
-OFF_FLIP=7350     # lane off: the cost ends here, 650 flips after it started (about 20 s of race clock: 1.5 s
+OFF_FLIP=7650     # lane off: the cost ends here, 950 flips after it started (about 30 s of race clock: 1.5 s
                   # at 59.94 Hz to the step, then 29.97 Hz; flips count frames, not vblanks)
 SOUND_OFF=7450    # the sound lanes' cost ends here (750 flips: about 23 s of race clock)
 PACED_FROM=5650   # before the race load (the backend appears at about flip 5700 on this route)
@@ -188,14 +192,15 @@ out = sys.argv[1]
 speed_min, legacy_max, step_by, settle, clock_pct, up_within, start_pct, lap_pct = (float(x) for x in sys.argv[2:10])
 CELL = "single_race-vineta_k"
 STEP_RE = re.compile(r"^\[pure\] race rate: ([\d.]+) Hz -> ([\d.]+) Hz \((.*)\) t=(\d+)")
-SECOND_RE = re.compile(r"^\[pure\] race rate second (\d+): speed ([\d.]+) .*?(, skipped)? real_ms=(\d+) t=(\d+)")
+SECOND_RE = re.compile(r"^\[pure\] race rate second (\d+): speed ([\d.]+) game ([\d.]+) busy ([\d.]+) ms .*?(, skipped)?"
+                       r" real_ms=(\d+) t=(\d+)")
 PERF_SPEED_RE = re.compile(r"^\[perf\] .* speed (\d+)%")
 COST_OFF_RE =re.compile(r"^\[pure\] test frame cost: off from flip (\d+) t=(\d+)")
 
 
 def read(lane):
     """The lane's steps (from, to, why, t, the index of the second before), its measured seconds (speed, skipped,
-    real_ms, t), the ship lines (t, clock), the flip of the race's player object line, the steps before it, the cost's
+    real_ms, t, game fps, busy ms), the ship lines (t, clock), the flip of the race's player object line, the steps before it, the cost's
     end (t), the off line, the race's audio resyncs and the sweep's result with the start bins and laps."""
     d = dict(steps=[], seconds=[], ships=[], player=None, early=0, cost_off=None, off_line=False, resyncs=[],
              paced=False, perf=[])
@@ -216,7 +221,7 @@ def read(lane):
                 continue
             m = SECOND_RE.match(line)
             if m:
-                d["seconds"].append((float(m[2]), bool(m[3]), int(m[4]), int(m[5])))
+                d["seconds"].append((float(m[2]), bool(m[5]), int(m[6]), int(m[7]), float(m[3]), float(m[4])))
                 continue
             m = logs.SHIP_T_RE.match(line)
             if m and m[3] not in ("nan", ""):
@@ -349,10 +354,44 @@ for lane, d in lanes.items():
         print(f"  against none: start {' / '.join(pct((b1 - b0) / b0) if b0 and b1 else '-' for b0, b1 in zip(base['bins'][:3], cell['bins'][:3]))}, "
               f"mean lap {pct((lap - base_lap) / base_lap)}")
 
+def stall_before(d, idx):
+    """Whether one of the two seconds a step down read was under half speed: the host stalled, not slowed."""
+    return any(s[0] < 0.5 for s in d["seconds"][max(0, idx - 2):idx])
+
+
+def game_after(d, t):
+    """The median game fps of the five measured seconds after the one that straddles t."""
+    return med(s[4] for s in [x for x in d["seconds"] if x[3] > t and not x[1]][:5])
+
+
+def judge_extra(lane, d, steps):
+    """Steps past the lane's expected ones, in order: a down after a host stall answered by an up within up_within s,
+    with the game at 60 fps after it, is printed; anything else fails the lane."""
+    i = 0
+    while i < len(steps):
+        f, to, why, t, idx = steps[i]
+        if to >= f or not stall_before(d, idx):
+            fails.append(f"{lane}: a step {f:.2f} -> {to:.2f} Hz ({why}) at t={t} with no cost and no host stall")
+            i += 1
+            continue
+        if i + 1 >= len(steps) or steps[i + 1][1] <= steps[i + 1][0]:
+            fails.append(f"{lane}: the step down at t={t} after a host stall never stepped back up")
+            i += 1
+            continue
+        up = steps[i + 1]
+        rd, ru = real_at(d["seconds"], t), real_at(d["seconds"], up[3])
+        took = (ru - rd) / 1000.0 if rd is not None and ru is not None else None
+        g = game_after(d, up[3])
+        print(f"  {lane}: a host stall at t={t} (race clock {fmt(clock_at(d['ships'], t))} s): the step down ({why}), "
+              f"back up {fmt(took, 1)} s later, the game at {fmt(g, 1)} fps after it")
+        if g is None or g < 50.0:
+            fails.append(f"{lane}: the game at {fmt(g, 1)} fps after the step up at t={up[3]} (not 60)")
+        i += 2
+
+
 d = lanes["none"]
 sp = med(s[0] for s in race_seconds(d))
-if d["steps"]:
-    fails.append(f"none: {len(d['steps'])} step(s) with no cost")
+judge_extra("none", d, d["steps"])
 if sp is None or sp < speed_min:
     fails.append(f"none: race speed median {pct(sp)} (under {speed_min:.0%})")
 
@@ -394,7 +433,8 @@ for lane in ("cost", "off"):
         if len(d["steps"]) != 1:
             fails.append(f"cost: {len(d['steps'])} steps (one expected)")
     else:
-        if len(downs) != 1 or len(ups) != 1 or abs(ups[0][1] - 59.94) > 0.01:
+        first = d["steps"][:2]
+        if len(first) < 2 or first[0] is not downs[0] or first[1][1] <= first[1][0] or abs(first[1][1] - 59.94) > 0.01:
             fails.append(f"off: {len(downs)} down and {len(ups)} up (one 59.94 -> 29.97 and one back expected)")
         elif d["cost_off"] is None:
             fails.append("off: the cost never ended")
@@ -405,6 +445,11 @@ for lane in ("cost", "off"):
                   f"{fmt(took, 1)} s of real time later")
             if took is None or took > up_within:
                 fails.append(f"off: the step up {fmt(took, 1)} s after the cost ended (over {up_within:g} s)")
+            g = game_after(d, ups[0][3])
+            print(f"  off: the game at {fmt(g, 1)} fps after the step up")
+            if g is None or g < 50.0:
+                fails.append(f"off: the game at {fmt(g, 1)} fps after the step up (not 60)")
+            judge_extra("off", d, d["steps"][2:])
         # The headless sink here snaps its producers about ten times a second all through a run (the menus, the
         # race at either rate, before and after the cost), so a step's count is its excess over the race's median
         # second: the resyncs of the audio seconds from the one before the step's line to two after it, less the
