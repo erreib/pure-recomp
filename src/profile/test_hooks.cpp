@@ -4,6 +4,7 @@
 #include "test_hooks.hpp"
 
 #include "../helpers.hpp"
+#include "enhancements.hpp"
 #include "kernel/kernel.hpp"
 #include "profile.hpp"
 
@@ -588,7 +589,66 @@ Hooks install(HleRegistrar &hle) {
     return hooks;
 }
 
+// --- PURE_TEST_FRAME_COST_MS=N[:FLIP] (task 507): a slow host, simulated -----------------------------------------
+// The guest thread busy-waits N ms of real time at each flip while the race backend lives (E8's gate), from the race
+// load on, and from flip FLIP on no longer (to test the race rate fallback's step back up). A busy wait, not a sleep:
+// the kernel's pacer would count a sleep as the game's idle time. The virtual clock does not move during it (the run's
+// PURE_NO_BUSY_CLOCK keeps the busy-time charge off; without it a wait under 100 ms is not charged either), so the
+// frame costs the host N ms more and the game no time, as a slow CPU or GPU would.
+static void frame_cost(Runtime &rt, std::uint64_t frame) {
+    struct Cost {
+        double ms = 0.0;
+        std::uint64_t from = 0u;   // the first flip with the cost
+        std::uint64_t until = 0u;  // the first flip without it again; 0: the whole run
+    };
+    static const Cost cost = [] {
+        Cost c;
+        const char *v = env("TEST_FRAME_COST_MS");
+        if (v == nullptr || *v == '\0') return c;
+        char *end = nullptr;
+        c.ms = std::strtod(v, &end);
+        // N:END (task 507), or N:START:END (stage 2: the cost starting after the race's start).
+        if (end != nullptr && *end == ':') {
+            const std::uint64_t a = std::strtoull(end + 1, &end, 10);
+            if (end != nullptr && *end == ':') {
+                c.from = a;
+                c.until = std::strtoull(end + 1, nullptr, 10);
+            } else {
+                c.until = a;
+            }
+        }
+        if (!(c.ms > 0.0)) {
+            std::cout << "[pure] PURE_TEST_FRAME_COST_MS=" << v << " is not a cost in ms; ignored\n";
+            c.ms = 0.0;
+            return c;
+        }
+        std::cout << "[pure] test frame cost: " << c.ms << " ms of busy wait at each race flip";
+        if (c.from != 0u) std::cout << " from flip " << c.from;
+        if (c.until != 0u) std::cout << " until flip " << c.until;
+        std::cout << " (PURE_TEST_FRAME_COST_MS, a test switch)\n";
+        return c;
+    }();
+    if (cost.ms <= 0.0 || (cost.until != 0u && frame >= cost.until)) {
+        static bool said = false;
+        if (cost.ms > 0.0 && !said) {
+            said = true;
+            std::cout << "[pure] test frame cost: off from flip " << frame << " t=" << kernel().now_us() << "\n";
+        }
+        return;
+    }
+    if (frame < cost.from || !enhancements::race_running(rt.memory())) return;
+    static bool began = false;
+    if (!began) {
+        began = true;
+        std::cout << "[pure] test frame cost: on from flip " << frame << " t=" << kernel().now_us() << "\n";
+    }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(cost.ms);
+    while (std::chrono::steady_clock::now() < until) {
+    }
+}
+
 void flip(Runtime &rt, std::uint64_t frame) {
+    frame_cost(rt, frame);
     install_race_clock(rt);
     trace_rand(rt, frame);
     watch_words(rt, frame);

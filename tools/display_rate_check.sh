@@ -41,6 +41,8 @@
 # game at R Hz (margin M, P us a vblank)` once, after the `[call]` line of flip RACE_LOAD (the TEAM SELECTION confirm:
 # the backend is made in the load that follows) and before the fade (the margin and period as above, R 1e6 / P).
 # Printed for both: every figure, the lines and the wall time.
+# Every lane runs with PURE_RATE_FALLBACK=0: the check measures E8 at the rate it names, which task 507's fallback would
+# leave on a host that cannot hold it.
 # --race: two Time Trial cells of Vineta K through tools/campaign_sweep.py time_trial vineta_k (the sweep's defaults:
 # headless, paced from the Cross hold, the follower), one at each rate, both with PURE_SIXTY_FPS=1 and
 # PURE_WATCH_WORDS=08a8c3dc (the game clock, a float at DAT_08a8c3dc, with the virtual time t= once a flip), with
@@ -164,6 +166,7 @@ else
   OUT=${OUT:-out/display_rate_check/$MODE}
 fi
 unset PURE_DISPLAY_HZ PURE_DISPLAY_MARGIN    # the lanes name the display's rate and the margin themselves
+export PURE_RATE_FALLBACK=0
 need_game
 
 # The lane's switches: 0 the PSP's rate, 1 the display's (named), with --margin's margin.

@@ -1,5 +1,6 @@
 // The enhancements (enhancements.hpp says what is here and why it is apart from the profile).
 #include "enhancements.hpp"
+#include "rate_fallback.hpp"
 #include "shield_step.hpp"
 
 #include "kernel/kernel.hpp"
@@ -240,8 +241,8 @@ double display_margin() {
 // changed in the menu, the window moved to another display). A line a change, not a flip: `off` (Original, or no
 // display above 60.5 Hz), `120 Hz display, the game at 119.40 Hz in a race (margin 0.005), the PSP's 59.94 Hz outside
 // one` (Display, outside a race) and `120 Hz display, the game at 119.40 Hz (margin 0.005, 8375 us a vblank)` (in
-// one); the game's rate is 1e6 over the period.
-void display_rate(const psprecomp::GuestMemory *m) {
+// one); the game's rate is 1e6 over the period. Returns the period it wants (task 507's fallback starts from it).
+std::uint64_t display_rate(const psprecomp::GuestMemory *m) {
     double hz = 0.0;
     if (settings::game_option("display_rate") == 1u) hz = display_hz();
     std::uint64_t period = kVBlankPeriodUs;
@@ -254,7 +255,7 @@ void display_rate(const psprecomp::GuestMemory *m) {
         if (state == State::Race) period = display_period;
     }
     static std::optional<std::pair<State, std::uint64_t>> applied;
-    if (applied && applied->first == state && applied->second == display_period) return;
+    if (applied && applied->first == state && applied->second == display_period) return period;
     applied = std::pair{state, display_period};
     kernel().set_vblank_period_us(period);
     std::ostringstream line;
@@ -270,6 +271,21 @@ void display_rate(const psprecomp::GuestMemory *m) {
             line << " (margin " << display_margin() << ", " << period << " us a vblank)";
     }
     std::cout << line.str() << "\n";
+    return period;
+}
+
+// Task 507: the address of the lock byte +0x116c (0 at Original in the 30-fps modes: two vblanks a frame), 0 when
+// the frame object is not in user RAM.
+std::uint32_t lock_byte(const psprecomp::GuestMemory &m) {
+    const std::uint32_t frame = m.load32(kFrameObjectPtr);
+    return frame >= kUserBase && frame + kFreeRunning < kUserEnd ? frame + kFreeRunning : 0u;
+}
+
+// Task 507: the address of the flash countdown +0x117c (step 5 locks the frame while it is not 0 and decrements it),
+// 0 when the frame object is not in user RAM.
+std::uint32_t flash_countdown(const psprecomp::GuestMemory &m) {
+    const std::uint32_t frame = m.load32(kFrameObjectPtr);
+    return frame >= kUserBase && frame + kFlashCountdown + 4u <= kUserEnd ? frame + kFlashCountdown : 0u;
 }
 
 // All at the end-of-frame routine's GE sync (step 1, before step 5 reads the two fields): E8's period first (it reads
@@ -282,10 +298,19 @@ void wrap_draw_sync(HleRegistrar &hle) {
     display_rate(nullptr);
     hle.bind("sceGe_user", kNidSceGeDrawSync, [](Runtime &rt, AllegrexContext &ctx) {
         auto &m = rt.memory();
-        display_rate(&m);
+        const std::uint64_t full_period = display_rate(&m);
         shield_step::frame(rt);  // task 107: the shield effect's override, once the race runs faster than the PSP
         if (settings::game_option("sixty_fps") == 1u) sixty_fps(m);
         if (settings::game_option("smooth_flashes") == 1u) smooth_flashes(m);
+        // Task 507: after E4 (which sets the lock byte the floor reads), before step 5 waits on the period.
+        // While it holds 29.97 Hz the fallback stores 0 to the lock byte after E4's 1 (stage 2).
+        const bool race = race_backend(m);
+        static const std::uint64_t display_period = [] {
+            const double hz = display_hz();
+            return hz > 0.0 ? static_cast<std::uint64_t>(std::llround(1e6 / hz)) : 0u;
+        }();
+        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, race ? flash_countdown(m) : 0u, full_period,
+                             display_period);
         original(rt, ctx);
     });
 }
@@ -293,6 +318,8 @@ void wrap_draw_sync(HleRegistrar &hle) {
 } // namespace
 
 std::span<const GameOption> options() { return kOptions; }
+
+bool race_running(const psprecomp::GuestMemory &m) { return race_backend(m); }
 
 void install(HleRegistrar &hle) { wrap_draw_sync(hle); }
 

@@ -25,4 +25,7 @@ namespace portablekit::enhancements {
 // bound and before the test hooks (which PURE_TRACE_CALLS may wrap over them). Prints each option's start-up line.
 void install(HleRegistrar &hle);
 
+// Whether the race backend lives (E4's and E8's gate), for the test switch PURE_TEST_FRAME_COST_MS (task 507).
+[[nodiscard]] bool race_running(const psprecomp::GuestMemory &m);
+
 } // namespace portablekit::enhancements
