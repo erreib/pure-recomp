@@ -370,9 +370,12 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   first two (the load's end), the one after a step, or one not held to real time (`Kernel::real_time_of` empty:
   unpaced, Unthrottled, a load running fast), since its speed then measures no host. Two seconds in a row under 95%
   speed (emulated over real time: the pacer's loss itself, whatever the cause, CPU, GPU or a refresh missed) step
-  the period down. Five in a row at full speed whose busy time a frame (guest plus render, or the GPU's when longer)
-  fits 75% of the next rate up's frame step it back up. The step up asks for more room and a longer stretch than
-  the step down: that is the hysteresis. The pacer's dropped debt would be the more direct signal, but the kernel
+  the period down. Five in a row at full speed whose frame cost (the frame's time less the pacer's sleep, so the
+  GPU's fence and present waits count; stage 3 below says why not the busy time) fits 75% of the next rate up's
+  frame step it back up. The step up asks for more room and a longer stretch than the step down: that is the
+  hysteresis. A host held down with no room probes the rate up after 60 s, doubling the wait after a probe that
+  fails (the step down again within 10 s), up to 300 s, and only when the mean cost of the held seconds less half a
+  display vblank (a present's expected wait for one, which the higher rate might not pay) would fit. The pacer's dropped debt would be the more direct signal, but the kernel
   does not expose it, and the speed reads the same loss a second at a time.
 - **The steps.** The display's rate (E8's Display: 100 or 120 Hz here, up to the clamp of 240) to the PSP's 59.94 Hz
   in one step, then 59.94 to 29.97 Hz (two of the PSP's vblanks, 33366 us); at Original 59.94 to 29.97. Nothing
@@ -384,7 +387,8 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   needs nothing: at 59.94 and 29.97 Hz the race is not faster than the PSP's, so `shield_step.cpp` hands the real dt
   (registered earlier at Display) or is not registered (Original). At the race's end the period goes back to E8's.
 - **Lines.** `[pure] race rate: 59.94 Hz -> 29.97 Hz (speed 60% over 2 s) t=T` and `[pure] race rate: 29.97 Hz ->
-  59.94 Hz (busy 6.9 ms a frame over 5 s) t=T`, only in a race. `PURE_RATE_FALLBACK=0` turns it off (`[pure] race
+  59.94 Hz (cost 6.9 ms a frame over 5 s) t=T` (or `(a probe after 60 s at a mean cost of 16.6 ms a frame)`), only
+  in a race. `PURE_RATE_FALLBACK=0` turns it off (`[pure] race
   rate fallback: off (PURE_RATE_FALLBACK=0)`); `PURE_TRACE_RATE=1` prints each measured second it reads, and the test
   switch `PURE_TEST_FRAME_COST_MS=N[:FLIP]` makes the guest thread busy-wait N ms at each race flip (until flip
   FLIP), a slow host (docs/developing.md).
@@ -416,6 +420,23 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   itself snapped about 10 times a second for 38 s from the race's start (audio seconds 197 to 234). The lock-byte
   lane did so from its step down to 18 s after its step up (199 to 258), and the period lane not at once. The figures
   are in task 507's "Result, stage 2".
+- **Stage 3: the window runs on the rig (2026-11-10, the planning session).** The UHD 630 at 2x fullscreen
+  (3440x1440 at 100 Hz, FIFO), sound on, the lock-byte step, `PURE_GPU=integrated` (out/507verify/ear_lock*.log,
+  not committed). Held at 29.97 Hz the race is right: speed 100%, GPU 7 to 12 ms a frame, the sound clean (no
+  resync, no late write). At 59.94 Hz this GPU gets 48 fps (a 20 ms frame: its work plus the present's wait under
+  FIFO at 100 Hz), speed 60 to 81%, 5 to 12 resyncs and 40 to 58 late writes a second. The first run flapped: the
+  step up read the busy time (9 to 12 ms, under the 12.5 ms of room), stepped up, missed for two seconds, stepped
+  down, eight times in 80 s, three seconds of stutter each (Erik: choppy, stuttering, inconsistent speeds). The
+  frame's cost (its time less the pacer's sleep) read 19 to 25 ms there and says 60 does not fit: the step up reads
+  it now. The probe that keeps a host from sticking at 30 fired once at 61 s while its gate took one second's cost
+  less a whole vblank (21.7 less 10: under the room); on the mean of the held seconds less half a vblank (16.6 ms)
+  it does not, and the fourth run held 143 s at speed 0.997 or better with one resync at the step and no late
+  write. The headless check's off lane found the other defect of stage 2 the same day: after the step up the race
+  stayed at 30 fps for the rest of the race, because every locked frame decrements the flash countdown `+0x117c`
+  (from 0 too) and a countdown that is not 0 locks the frame as the byte does; the release stores 0 to a negative
+  countdown. Open: a 60 Hz display (the probe's case: the present's wait at 30 fps is free time at 60) is unmeasured,
+  the Mac's display or the rig's set to 60 Hz; the period variant was not compared by ear (the lock-byte step is
+  clean at 30, so the question is moot unless the 60 Hz case says otherwise).
 - **What it leaves.** A host that cannot hold 29.97 Hz slows as before (the game's dt clamp is 0.067 s: a lower rate
   would change the race). Frame skipping (PortableKit's open PR 44) stays the tool for that host. A display above
   120 Hz at Display (issue 4) steps straight to 59.94, unmeasured.

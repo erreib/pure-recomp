@@ -378,3 +378,27 @@ Display, 120 Hz: no step.
 2. The lap bound: run the full check once the trace-difference reading is in (it is committed but unrun).
 3. Should the headless sink's 10-a-second snapping on this machine (`resynced=25600`, about 2560 frames each) get
    its own look? It happens in the menus and the no-cost race too.
+
+
+## Stage 3 (the planning session, 2026-11-10)
+Status: MERGED (PARTIAL on the 60 Hz display case and the Mac). What the headless check and the rig's window runs
+found after stage 2, and what changed; the figures are in docs/timing.md "Stage 3" and the logs under
+out/507verify/ (not committed).
+- **The check** (`tools/rate_fallback_check.sh`): the off lane demanded `[audio]` lines it no longer has; the start
+  bins were read though the step landed inside the standing start (the cost starts at flip 6700 now, its ends moved
+  with it); the lap times measure the sweep's follower, not the physics (it steers every 10 flips: 3 times a second
+  at 30 fps, and hits more walls: 66 contacts against 38), so they print with their contacts and fail only grossly;
+  a step pair after a host stall (the rig's desktop stalls the guest for 0.2 to 1 s now and then; a HookshotBuilder
+  build ran through one lane) is printed, not failed; after every step up the game's fps must be back at 60.
+- **The countdown defect**: after the step up the race stayed at 30 fps for the rest of the race (467 s in one
+  lane), because every locked frame decrements the flash countdown `+0x117c` from 0 too and a countdown that is not
+  0 locks the frame as the byte does. The release stores 0 to a negative countdown (`rate_fallback.cpp`,
+  `flash_countdown()` in enhancements.cpp). The period step never locked a frame, which is why stage 1's step up
+  worked.
+- **The step-up rule**: by busy time it flapped on the UHD 630 at 2x fullscreen (eight cycles in 80 s, three
+  seconds of sound stutter each); it reads the frame's cost (its time less the pacer's sleep) now, with a backed-off
+  probe (60 s, doubling to 300 s) gated by the mean cost less half a display vblank. The fourth window run held 143 s
+  at 30 fps at speed 0.997 or better, one resync at the step, no late write: the ear test's answer for the lock-byte
+  step is clean, so the period comparison was not made.
+- **Not done**: a 60 Hz display (the probe's case) and the Mac at 120 Hz; the `[pure] race rate` trace line gained a
+  `cost C ms` field (docs/developing.md).

@@ -210,6 +210,10 @@ after a change that moves or renames a file, a tool or a patch.
 - D-012's own save format when the expanded version starts.
 - The screen for task 511's matrix (about 40 minutes of window runs on both GPUs), and the window checks of 509
   (a stall's `[stall]` lines and the close button) and 510 (a release build's log from Explorer).
+- Task 507 on a 60 Hz display (the Mac's, or the rig's set to 60 Hz): at 30 fps the present's wait for a vblank is
+  free time at 60, so the probe should step the race back up within about a minute of room; and the Mac at 120 Hz
+  (Display): no step. Also whether a one-second host stall dropping the race to 30 fps for five seconds is the
+  right trade on a strong host (it is by the rule; a loading hiccup or a shader compile costs five seconds at 30).
 
 ## Next
 
@@ -222,7 +226,8 @@ after a change that moves or renames a file, a tool or a patch.
   Briefed:
   [511](tasks/511-slow-host-matrix.md), the rig's slow-host matrix (both GPUs, scales 1x to 6x, window and fullscreen,
   Original and Display, a 240 Hz cell), a table and the briefs it points to; needs Erik's screen for about 40 minutes.
-  Task 507 (the race rate fallback) dispatched the same day. Task 506 (`PURE_GPU`) merged, its patch renumbered 0036.
+  Task 507 (the race rate fallback) merged 2026-11-10 after the rig's window runs (the weak-machines bullet). Task 506
+  (`PURE_GPU`) merged, its patch renumbered 0036.
 - Merged 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
   0035-stall-watchdog (upstream fe86456 and 56cb885; the stalled pump through our shell seam): `[stall]` lines with
   every guest thread's state after five seconds without a frame (`PURE_STALL_WATCHDOG=0|N`), the window's close
@@ -256,12 +261,14 @@ after a change that moves or renames a file, a tool or a patch.
   stage 1's profile finds in the parse. The reporter is asked for the overlay's figures, then a test build.
   On the rig's UHD 630 (2026-11-05, [506](tasks/506-gpu-choice.md)'s `PURE_GPU=integrated`: the race at 100% at 1x,
   79% at 2x, GPU bound, 87% at 1x with the CPU capped) a missed vblank costs game time, not
-  frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. [507](tasks/507-race-rate-fallback.md) (2026-11-09,
-  `src/profile/rate_fallback.cpp`, `PURE_RATE_FALLBACK=0` off): in a race held to real time, two seconds under 95%
-  speed step the race's vblank from the display's rate to 59.94 Hz and from 59.94 to 29.97 Hz, five with room step
-  it back up; `tools/rate_fallback_check.sh` simulates the slow host headless (docs/timing.md "The race rate
-  fallback (task 507)"); its window checks (the rig's UHD 630 at 2x and Auto, the Mac at 120 Hz) wait for Erik's
-  screen. Briefed: [508](tasks/508-vulkan-crowd-space.md),
+  frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. [507](tasks/507-race-rate-fallback.md) (merged
+  2026-11-10, `src/profile/rate_fallback.cpp`, `PURE_RATE_FALLBACK=0` off): in a race held to real time, two seconds
+  under 95% speed step the race's vblank from the display's rate to 59.94 Hz and from 59.94 to 29.97 Hz (the game's
+  own lock byte: two vblanks a frame), five whose frame cost fits step it back up, with a backed-off probe for a host
+  held down; `tools/rate_fallback_check.sh` simulates the slow host headless and reads the rig's own stalls as such
+  (docs/timing.md "The race rate fallback (task 507)"). On the rig's UHD 630 at 2x fullscreen (Erik's ear,
+  2026-11-10) the race holds 30 fps at full speed with clean sound where it ran at 65% with stutter; a 60 Hz display
+  (the probe's case) and the Mac at 120 Hz are unmeasured. Briefed: [508](tasks/508-vulkan-crowd-space.md),
   the crowd overflowing the Vulkan renderer's index space every frame (25 MiB of vertices a frame) and Auto capped
   at 2x on an integrated GPU. GitHub issue 4 (2026-11-06, blof06: a 5700X3D with an RTX 4070 Ti Super at 20 to 25 fps,
   sound and picture stuttering) does not fit a weak host; the likely cause is a display above 120 Hz at Display (no
