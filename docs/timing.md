@@ -368,14 +368,20 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   race (E8's gate: the race backend lives), each new measured second (`perf::last_second()`, which headless runs
   fill too: the flip closes a frame whatever the shell) is read once. A second is not counted when it is the race's
   first two (the load's end), the one after a step, or one not held to real time (`Kernel::real_time_of` empty:
-  unpaced, Unthrottled, a load running fast), since its speed then measures no host. Two seconds in a row under 95%
-  speed (emulated over real time: the pacer's loss itself, whatever the cause, CPU, GPU or a refresh missed) step
-  the period down. Five in a row at full speed whose frame cost (the frame's time less the pacer's sleep, so the
-  GPU's fence and present waits count; stage 3 below says why not the busy time) fits 75% of the next rate up's
-  frame step it back up. The step up asks for more room and a longer stretch than the step down: that is the
-  hysteresis. A host held down with no room probes the rate up after 60 s, doubling the wait after a probe that
-  fails (the step down again within 10 s), up to 300 s, and only when the mean cost of the held seconds less half a
-  display vblank (a present's expected wait for one, which the higher rate might not pay) would fit. The pacer's dropped debt would be the more direct signal, but the kernel
+  unpaced, Unthrottled, a load running fast), since its speed then measures no host, nor one whose longest frame
+  took over 100 ms (a stall: a pipeline compile at the first race, a host hiccup; not a rate). Two seconds in a row
+  under 95% speed (emulated over real time: the pacer's loss itself, whatever the cause, CPU, GPU or a refresh
+  missed) step the period down; from the display's rate the bar is 85% over three seconds, so a host a little short
+  of 100 or 120 Hz (the rig's RTX 3080 at 100 Hz: 93% in a race's busiest seconds) keeps the rate the player chose
+  while one at 65 to 80% (issue 1's Allys at 120) steps to 59.94. Five in a row at full speed whose frame cost (the
+  frame's time less the pacer's sleep, so the GPU's fence and present waits count; stage 3 below says why not the
+  busy time) fits 75% of the next rate up's frame step it back up; the step back to the display's rate reads the
+  busy time against the whole display frame instead, since at that rate every present lands on its own vblank and
+  the wait at 59.94 Hz under FIFO is free time there. The step up asks for more room and a longer stretch than the
+  step down: that is the hysteresis. Every step up is a probe: one that fails (the step down again within 10 s)
+  doubles the wait before the next, from 15 s up to 300. A host held down with no room probes the rate up after
+  60 s (doubling too), and only when the mean cost of the held seconds less half a display vblank (a present's
+  expected wait for one, which the higher rate might not pay) would fit. The pacer's dropped debt would be the more direct signal, but the kernel
   does not expose it, and the speed reads the same loss a second at a time.
 - **The steps.** The display's rate (E8's Display: 100 or 120 Hz here, up to the clamp of 240) to the PSP's 59.94 Hz
   in one step, then 59.94 to 29.97 Hz (two of the PSP's vblanks, 33366 us); at Original 59.94 to 29.97. Nothing
@@ -436,7 +442,13 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
   (from 0 too) and a countdown that is not 0 locks the frame as the byte does; the release stores 0 to a negative
   countdown. Open: a 60 Hz display (the probe's case: the present's wait at 30 fps is free time at 60) is unmeasured,
   the Mac's display or the rig's set to 60 Hz; the period variant was not compared by ear (the lock-byte step is
-  clean at 30, so the question is moot unless the 60 Hz case says otherwise).
+  clean at 30, so the question is moot unless the 60 Hz case says otherwise). The release's own log then showed the
+  other side: on the RTX 3080 at Display (100 Hz) the first race's first two seconds (93% with a 113 ms frame, 67%
+  with the render thread warming up at 9.4 ms) stepped a host that holds 100 Hz to 59.94 for the whole race, and
+  the way back (cost 7.5 ms at most, where the frame at 59.94 under FIFO at 100 Hz carries a present's wait) never
+  came: a locked 60 fps on the strongest host we have. Hence the stall seconds left out, the 85% over three seconds
+  from the display's rate, the busy-time step back to it and the doubling wait after a failed step up; the run
+  after it held 99.49 Hz at speed 1.000 (12 race seconds, busy 7.3 ms, the first second a stall and skipped).
 - **What it leaves.** A host that cannot hold 29.97 Hz slows as before (the game's dt clamp is 0.067 s: a lower rate
   would change the race). Frame skipping (PortableKit's open PR 44) stays the tool for that host. A display above
   120 Hz at Display (issue 4) steps straight to 59.94, unmeasured.
