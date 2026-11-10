@@ -281,6 +281,13 @@ std::uint32_t lock_byte(const psprecomp::GuestMemory &m) {
     return frame >= kUserBase && frame + kFreeRunning < kUserEnd ? frame + kFreeRunning : 0u;
 }
 
+// Task 507: the address of the flash countdown +0x117c (step 5 locks the frame while it is not 0 and decrements it),
+// 0 when the frame object is not in user RAM.
+std::uint32_t flash_countdown(const psprecomp::GuestMemory &m) {
+    const std::uint32_t frame = m.load32(kFrameObjectPtr);
+    return frame >= kUserBase && frame + kFlashCountdown + 4u <= kUserEnd ? frame + kFlashCountdown : 0u;
+}
+
 // All at the end-of-frame routine's GE sync (step 1, before step 5 reads the two fields): E8's period first (it reads
 // the backend, not the byte E4 writes), then E4, then E6.
 void wrap_draw_sync(HleRegistrar &hle) {
@@ -298,7 +305,7 @@ void wrap_draw_sync(HleRegistrar &hle) {
         // Task 507: after E4 (which sets the lock byte the floor reads), before step 5 waits on the period.
         // While it holds 29.97 Hz the fallback stores 0 to the lock byte after E4's 1 (stage 2).
         const bool race = race_backend(m);
-        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, full_period);
+        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, race ? flash_countdown(m) : 0u, full_period);
         original(rt, ctx);
     });
 }

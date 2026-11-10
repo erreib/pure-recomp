@@ -163,13 +163,21 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
 
 } // namespace
 
-void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint64_t full_period) {
+void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint32_t countdown,
+           std::uint64_t full_period) {
     static State s;
     // The lock byte while the step to 29.97 Hz holds it (stage 2): the value it had before, put back at the step up
     // or the race's end. E4 stores 1 before this call every frame (60 fps), so a held 0 read back here is ours.
     static std::optional<std::uint8_t> held;
     const auto release = [&] {
-        if (held && lock != 0u) mem.store8(lock, *held);
+        if (held && lock != 0u) {
+            mem.store8(lock, *held);
+            // A locked frame (step 5 of the end-of-frame routine, docs/timing.md) decrements the flash countdown
+            // +0x117c even from 0, so the held frames ran it negative, and a countdown that is not 0 locks the frame
+            // as the byte does: without this the race stayed at 30 fps after the step up (2026-11-10, the off lane of
+            // tools/rate_fallback_check.sh). A flash's own count, positive, is left to finish.
+            if (countdown != 0u && static_cast<std::int32_t>(mem.load32(countdown)) < 0) mem.store32(countdown, 0u);
+        }
         held.reset();
     };
     if (!race || !enabled()) {

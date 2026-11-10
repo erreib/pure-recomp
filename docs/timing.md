@@ -407,7 +407,10 @@ race", below), so a lower vblank rate keeps it at real time with fewer frames. G
 - **Stage 2: 29.97 Hz by the lock byte.** No sound path here had run under a vblank longer than 16.7 ms, so the step
   to 29.97 Hz now keeps the PSP's period and holds the frame object's lock byte `+0x116c` at 0 (two vblanks a frame,
   the game's own 30-fps cadence), after E4's store of 1 at the same GE sync, and puts the byte back at the step up or
-  the race's end. E6's Smooth then changes nothing at that rate, as in the 30-fps modes at Original. The period step
+  the race's end, with the flash countdown `+0x117c` back to 0 when the held frames ran it negative (step 5
+  decrements it in every locked frame, from 0 too, and a countdown that is not 0 locks the frame as the byte does:
+  without that the race stayed at 30 fps after the step up, the off lane of 2026-11-10; a flash's positive count is
+  left to finish). E6's Smooth then changes nothing at that rate, as in the 30-fps modes at Original. The period step
   (33366 us) stays behind `PURE_RATE_FALLBACK=period` for the comparison. The three sound lanes
   (`tools/rate_fallback_check.sh --sound`, 2026-11-09, Windows headless) did not settle it. The no-cost baseline
   itself snapped about 10 times a second for 38 s from the race's start (audio seconds 197 to 234). The lock-byte

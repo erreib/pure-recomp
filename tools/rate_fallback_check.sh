@@ -51,7 +51,9 @@ SETTLE=2.0        # seconds after a step before the speed and the clock are meas
 CLOCK_PCT=0.03
 UP_WITHIN=10.0
 START_PCT=0.03
-LAP_PCT=0.10
+LAP_PCT=0.15      # one race a lane: the none lane's own mean lap spread 9% over three runs (60.2 to 65.8 s) and
+                  # cost's read -1.7%, +0.3% and +10.1% against it (the follower steers every 10 flips: 3 a second
+                  # at 30 fps); the physics beyond the standing start is Erik's play (the window checks)
 
 OUT=
 SOUND=0

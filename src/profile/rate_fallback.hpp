@@ -20,10 +20,13 @@ namespace portablekit::rate_fallback {
 
 // From the end-of-frame routine's GE sync (enhancements.cpp), after E8, E4 and E6: `race` whether the race backend
 // lives, `lock` the address of the frame object's lock byte +0x116c (0 when there is none; 0 there means the game's
-// frame waits two vblanks), `full_period` E8's period (the display's in a race at Display, the PSP's otherwise). Sets
-// the kernel's vblank period when the fallback's differs from the kernel's, prints a line a step, and while stepped
-// to 29.97 Hz holds the lock byte at 0 with the PSP's period (stage 2: the game's own 30-fps cadence; the period of
-// 33366 us under PURE_RATE_FALLBACK=period), putting the byte back at the step up or the race's end.
-void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint64_t full_period);
+// frame waits two vblanks), `countdown` the address of the flash countdown +0x117c (0 when there is none; a frame
+// is locked while it is not 0 too, and a locked frame decrements it even from 0), `full_period` E8's period (the
+// display's in a race at Display, the PSP's otherwise). Sets the kernel's vblank period when the fallback's differs
+// from the kernel's, prints a line a step, and while stepped to 29.97 Hz holds the lock byte at 0 with the PSP's
+// period (stage 2: the game's own 30-fps cadence; the period of 33366 us under PURE_RATE_FALLBACK=period), putting
+// the byte back at the step up or the race's end, and the countdown the held frames ran negative back to 0.
+void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint32_t countdown,
+           std::uint64_t full_period);
 
 } // namespace portablekit::rate_fallback
