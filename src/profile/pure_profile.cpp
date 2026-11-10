@@ -21,6 +21,8 @@ namespace portablekit {
 
 // PURE_AUDIO_WAV (src/hle/audio_capture.cpp).
 void register_audio_capture(HleRegistrar &hle);
+// The banner's `[pure] display:` line, once (src/profile/display_banner.cpp, task 510).
+void print_display_banner();
 
 namespace {
 
@@ -103,6 +105,7 @@ void wrap_flip_counter(HleRegistrar &hle) {
         static const std::uint64_t exit_at = [] { const char *v = env("EXIT_AT_FRAME"); return v ? std::strtoull(v, nullptr, 10) : 0ull; }();
         static const std::uint64_t log_every = [] { const char *v = env("FRAME_LOG"); return v ? std::strtoull(v, nullptr, 10) : 0ull; }();
         ++frames;
+        if (frames == 1u) print_display_banner();
         apply_paced_from(frames);
         if (log_every != 0u && frames % log_every == 0u) std::cout << "[pure] frame " << frames << "\n";
         test_hooks::flip(rt, frames);

@@ -30,7 +30,7 @@ can draw (at 1440p fullscreen Auto took the UHD 630 to 40 to 57 ms a frame and 2
 - vendor/portablekit/host/gpu/vulkan_renderer.cpp, read only to start: `kVertexBufferBytes`, `kIndexBufferBytes`,
   `kFrameRegions`, the overflow line and `note_frame_space`; `wanted_target_extent` (the Auto scale: the smallest
   multiple of 480x272 that covers the window, up to `kMaxAutoLines`, six times 272) and the device choice
-  (`deviceType`, patch 0035-gpu-choice).
+  (`deviceType`, patch 0036-gpu-choice).
 - patches/README.md (the series; 0018-vulkan-effects-at-1x for the scale) and docs/developing.md (`PURE_GPU`).
 
 ## Deliverable
@@ -46,7 +46,7 @@ can draw (at 1440p fullscreen Auto took the UHD 630 to 40 to 57 ms a frame and 2
    it). Growing `kIndexBufferBytes` alone is not the fix unless the measure shows the crowd's real geometry needs
    it; if it is part of it, say why, and keep the three frame regions in mind (frame interpolation keeps three
    frames: memory is three times the size).
-3. **Auto on an integrated GPU** (a patch on the Vulkan renderer, `tools/patches.sh export 0036-...`, its row in
+3. **Auto on an integrated GPU** (a patch on the Vulkan renderer, `tools/patches.sh export 0037-...`, its row in
    patches/README.md): when the device is `VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`, Auto caps the scale at 2x
    (960x544), or at the scale whose GPU time the measure in step 1 shows fits 60 Hz on the UHD 630, whichever is
    lower; a scale the player sets by hand is never capped. A switch to compare: `PURE_AUTO_SCALE_CAP=N` (0 no cap).

@@ -208,9 +208,21 @@ after a change that moves or renames a file, a tool or a patch.
 - Offering the upstream candidates (docs/upstream.md): on hold until more is known (the audit, Erik's call).
 - The 100 Hz race at the Display rate: drop vblanks or slow down (a pacer design for docs/decisions.md).
 - D-012's own save format when the expanded version starts.
+- The screen for task 511's matrix (about 40 minutes of window runs on both GPUs), and the window checks of 509
+  (a stall's `[stall]` lines and the close button) and 510 (a release build's log from Explorer).
 
 ## Next
 
+- The performance audit (2026-11-09, Erik's go): numbers first, then a code read only where they point. Merged
+  2026-11-09: [510](tasks/510-release-log-file.md), a run with no console or terminal (the release from
+  Explorer or Finder) writes `PureNative.log` (the previous run's kept as `PureNative-previous.log`) to the data folder,
+  every run opens with `[pure] host:` and `[pure] display:` lines, and `PURE_PERF_LOG` (patch 0037-perf-log-switch,
+  set by the redirect) puts the `[perf]` line in the log with the overlay off; `PURE_LOG_FILE=PATH|0`,
+  `tools/log_file_check.sh`; its window checks (a release from Explorer and from Finder) wait for a release build.
+  Briefed:
+  [511](tasks/511-slow-host-matrix.md), the rig's slow-host matrix (both GPUs, scales 1x to 6x, window and fullscreen,
+  Original and Display, a 240 Hz cell), a table and the briefs it points to; needs Erik's screen for about 40 minutes.
+  Task 507 (the race rate fallback) dispatched the same day. Task 506 (`PURE_GPU`) merged, its patch renumbered 0036.
 - Merged 2026-11-09: [509](tasks/509-stall-watchdog.md), upstream's stall watchdog as patch
   0035-stall-watchdog (upstream fe86456 and 56cb885; the stalled pump through our shell seam): `[stall]` lines with
   every guest thread's state after five seconds without a frame (`PURE_STALL_WATCHDOG=0|N`), the window's close
@@ -242,13 +254,14 @@ after a change that moves or renames a file, a tool or a patch.
   60 Hz the guest thread spends 9.7 ms a frame (game and shell 5.2, GE parse and decode 2.5, the backend 2.2);
   the game syncs its one list at the end of the frame, so the safe overlap is the backend's 2.2 ms, plus whatever
   stage 1's profile finds in the parse. The reporter is asked for the overlay's figures, then a test build.
-  On the rig's UHD 630 (2026-11-05, task 506's `PURE_GPU=integrated`) a missed vblank costs game time, not
+  On the rig's UHD 630 (2026-11-05, [506](tasks/506-gpu-choice.md)'s `PURE_GPU=integrated`: the race at 100% at 1x,
+  79% at 2x, GPU bound, 87% at 1x with the CPU capped) a missed vblank costs game time, not
   frames: 2x fullscreen ran at 65% with an 11 ms GPU frame. [507](tasks/507-race-rate-fallback.md) (2026-11-09,
   `src/profile/rate_fallback.cpp`, `PURE_RATE_FALLBACK=0` off): in a race held to real time, two seconds under 95%
   speed step the race's vblank from the display's rate to 59.94 Hz and from 59.94 to 29.97 Hz, five with room step
   it back up; `tools/rate_fallback_check.sh` simulates the slow host headless (docs/timing.md "The race rate
   fallback (task 507)"); its window checks (the rig's UHD 630 at 2x and Auto, the Mac at 120 Hz) wait for Erik's
-  screen. [508](tasks/508-vulkan-crowd-space.md),
+  screen. Briefed: [508](tasks/508-vulkan-crowd-space.md),
   the crowd overflowing the Vulkan renderer's index space every frame (25 MiB of vertices a frame) and Auto capped
   at 2x on an integrated GPU. GitHub issue 4 (2026-11-06, blof06: a 5700X3D with an RTX 4070 Ti Super at 20 to 25 fps,
   sound and picture stuttering) does not fit a weak host; the likely cause is a display above 120 Hz at Display (no

@@ -121,6 +121,12 @@ upload does not hold. With a pack installed, Text and sprites does nothing more 
 - No ad hoc multiplayer and no in-game browser: the services are gone, and the game shows them as unavailable.
 - The European and Japanese discs are refused, and their download packs are not converted for the US game.
 
+**Reporting a problem.** Every run writes its log to `PureNative.log` in the data folder (`%APPDATA%\pure-recomp\PureNative\`
+on Windows, `~/Library/Application Support/pure-recomp/PureNative/` on macOS; the Esc menu's System tab, "Open the
+data folder", opens it), and keeps the run before as `PureNative-previous.log`, which is the one to send after a
+crash. The log starts with your machine, GPU and display and has a `[perf]` line for every second played. Attach it
+to the issue, with the line the Performance overlay (F3) shows where the problem happens.
+
 ## FAQ
 
 **What is static recompilation?** The game's executable is machine code for the PSP's MIPS processor. A recompiler
