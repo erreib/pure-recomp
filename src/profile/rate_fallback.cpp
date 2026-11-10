@@ -24,6 +24,16 @@ namespace {
 // thing a tenth of a second at a time, but the kernel keeps it to itself (vendor/ is not changed here).
 constexpr double kDownSpeed = 0.95;  // a second under this is a second the host missed the race's rate
 constexpr int kDownSeconds = 2;      // in a row, to step down
+// From the display's rate the bar is lower and longer: a host a little short of 100 or 120 Hz (the rig's RTX 3080
+// at 100 Hz runs the race at 93%) keeps the rate the player chose, while one at 65 to 80% (issue 1's Allys at 120)
+// steps to 59.94. The sound on such a host is the open question of docs/timing.md.
+constexpr double kDisplayDownSpeed = 0.85;
+constexpr int kDisplayDownSeconds = 3;
+// A second whose longest frame took this long holds a stall (a pipeline compile at the first race, a host hiccup),
+// not a rate the host cannot hold: it is not counted either way. The first race's first two seconds on the rig's
+// RTX 3080 read 93% with a 113 ms frame and 67% with the render thread warming up, and stepped a host that holds
+// 100 Hz to 59.94 for the whole race (2026-11-10).
+constexpr double kStallMs = 100.0;
 // The step back up asks for more: the host's busy time a frame within this share of the next rate up's frame, for
 // this many measured seconds in a row, at full speed. The difference is the hysteresis.
 constexpr double kUpRoom = 0.75;
@@ -37,7 +47,10 @@ constexpr int kUpSeconds = 5;
 // of the held seconds less half a display vblank (a present's expected wait for one) would fit the rate up: on the
 // UHD 630 above the cost read 19 to 25 ms against a 100 Hz vblank of 10, so about 16.6 ms would still miss 59.94 Hz,
 // and the probe (three seconds of stutter a time) is not made; a 60 Hz display at 5 ms of work reads 5 and probes.
-constexpr int kProbeSeconds = 60, kProbeMaxSeconds = 300, kProbeFailSeconds = 10;
+// The step back to the display's rate reads the busy time against the whole display frame instead: at that rate
+// every present lands on its own vblank, so the wait at 59.94 Hz under FIFO is free time there. Every step up is a
+// probe in the same sense: one that fails doubles the wait before the next, from kFirstRetrySeconds.
+constexpr int kProbeSeconds = 60, kProbeMaxSeconds = 300, kProbeFailSeconds = 10, kFirstRetrySeconds = 15;
 // The measured seconds skipped after the race backend appears (the load's end and the countdown's start) and after
 // a step (a second that straddles it measures neither rate).
 constexpr std::uint64_t kSkipAtRace = 2u, kSkipAtStep = 1u;
@@ -54,7 +67,9 @@ struct State {
     double low_speed = 0.0, room_busy = 0.0;
     int held = 0;                   // seconds at a lowered rate with no room, towards a probe
     double held_cost = 0.0;         // their cost, summed
-    int probe_after = kProbeSeconds, probe_age = -1;  // the next probe's wait; seconds since a probe (-1: none)
+    int probe_after = kProbeSeconds, probe_age = -1;  // the next probe's wait; seconds since a step up (-1: none)
+    int since_down = 0, min_hold = 0;  // counted seconds since the step down; the least before another step up
+    int retry = kFirstRetrySeconds;    // the wait after a step up that failed, doubled each time
 };
 
 [[nodiscard]] bool enabled() {
@@ -119,7 +134,7 @@ void step(State &s, Level to, std::uint64_t full, const std::string &why) {
     std::cout << "[pure] race rate: " << hz(period_of(s.level, full)) << " -> " << hz(period_of(to, full)) << " ("
               << why << ") t=" << kernel().now_us() << "\n";
     s.level = to;
-    s.low = s.room = s.held = 0;
+    s.low = s.room = s.held = s.since_down = 0;
     s.low_speed = s.room_busy = s.held_cost = 0.0;
     s.skip_until = s.seen + kSkipAtStep;
 }
@@ -138,23 +153,31 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
                   << m.guest_ms << " render " << m.render_ms << " gpu " << (m.gpu_valid ? m.gpu_avg_ms : -1.0)
                   << ") cost " << cost << " ms wait " << m.wait_ms << " pacing " << m.pacing_ms << ", "
                   << hz(kernel().vblank_period_us()) << (m.second <= s.skip_until ? ", skipped" : "")
+                  << (m.frame_max_ms > kStallMs ? ", stall" : "")
                   << " real_ms=" << std::llround(real_ms) << " t=" << kernel().now_us() << std::defaultfloat
                   << std::setprecision(6) << "\n";
     }
     if (m.second <= s.skip_until) return;
+    if (m.frame_max_ms > kStallMs) return;  // a stall, not a rate
     if (s.probe_age >= 0) ++s.probe_age;
-    if (m.speed < kDownSpeed) {
+    if (s.level != Level::Full) ++s.since_down;
+    const bool at_display = s.level == Level::Full && full < kVBlankPeriodUs;
+    const double down_speed = at_display ? kDisplayDownSpeed : kDownSpeed;
+    const int down_seconds = at_display ? kDisplayDownSeconds : kDownSeconds;
+    if (m.speed < down_speed) {
         s.room = 0;
         s.room_busy = 0.0;
         s.low_speed += m.speed;
-        if (++s.low >= kDownSeconds) {
+        if (++s.low >= down_seconds) {
             const Level to = down(s.level, full, two_vblanks);
             if (to != s.level) {
                 std::ostringstream why;
                 why << "speed " << std::lround(100.0 * s.low_speed / s.low) << "% over " << s.low << " s";
-                if (s.probe_age >= 0 && s.probe_age <= kProbeFailSeconds) {  // the probe failed: wait longer
+                if (s.probe_age >= 0 && s.probe_age <= kProbeFailSeconds) {  // the step up failed: wait longer
+                    s.min_hold = s.retry;
+                    s.retry = std::min(2 * s.retry, kProbeMaxSeconds);
                     s.probe_after = std::min(2 * s.probe_after, kProbeMaxSeconds);
-                    why << ", the probe failed: the next in " << s.probe_after << " s";
+                    why << ", the step up failed: the next in " << s.min_hold << " s at least";
                 }
                 s.probe_age = -1;
                 step(s, to, full, why.str());
@@ -165,21 +188,26 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
     s.low = 0;
     s.low_speed = 0.0;
     if (s.level == Level::Full) {
-        if (s.probe_age > kProbeFailSeconds) {  // the probe held: the next waits the usual time
+        if (s.probe_age > kProbeFailSeconds) {  // the step up held: the next waits the usual time
             s.probe_after = kProbeSeconds;
+            s.retry = kFirstRetrySeconds;
+            s.min_hold = 0;
             s.probe_age = -1;
         }
         return;
     }
     const Level to = up(s.level, full);
+    const bool to_display = to == Level::Full && full < kVBlankPeriodUs;
     const double budget_ms = static_cast<double>(period_of(to, full)) * (two_vblanks ? 2.0 : 1.0) / 1000.0;
-    if (cost > kUpRoom * budget_ms) {
+    const double room_ms = to_display ? budget_ms : kUpRoom * budget_ms;
+    const double load = to_display ? busy : cost;
+    if (load > room_ms) {
         s.room = 0;
         s.room_busy = 0.0;
         s.held_cost += cost;
         const double mean = s.held_cost / ++s.held;
-        const bool worth = mean - static_cast<double>(display_period) / 2000.0 <= kUpRoom * budget_ms;
-        if (s.held >= s.probe_after && worth) {
+        const bool worth = mean - static_cast<double>(display_period) / 2000.0 <= room_ms;
+        if (s.held >= s.probe_after && s.since_down >= s.min_hold && worth) {
             std::ostringstream why;
             why << "a probe after " << s.held << " s at a mean cost of " << std::fixed << std::setprecision(1) << mean
                 << " ms a frame";
@@ -190,12 +218,13 @@ void measure(State &s, const perf::Summary &m, bool two_vblanks, std::uint64_t f
     }
     s.held = 0;
     s.held_cost = 0.0;
-    s.room_busy += cost;
-    if (++s.room >= kUpSeconds) {
+    s.room_busy += load;
+    if (++s.room >= kUpSeconds && s.since_down >= s.min_hold) {
         std::ostringstream why;
-        why << "cost " << std::fixed << std::setprecision(1) << s.room_busy / s.room << " ms a frame over " << s.room
-            << " s";
+        why << (to_display ? "busy " : "cost ") << std::fixed << std::setprecision(1) << s.room_busy / s.room
+            << " ms a frame over " << s.room << " s";
         step(s, to, full, why.str());
+        s.probe_age = 0;
     }
 }
 
