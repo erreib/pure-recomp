@@ -305,7 +305,12 @@ void wrap_draw_sync(HleRegistrar &hle) {
         // Task 507: after E4 (which sets the lock byte the floor reads), before step 5 waits on the period.
         // While it holds 29.97 Hz the fallback stores 0 to the lock byte after E4's 1 (stage 2).
         const bool race = race_backend(m);
-        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, race ? flash_countdown(m) : 0u, full_period);
+        static const std::uint64_t display_period = [] {
+            const double hz = display_hz();
+            return hz > 0.0 ? static_cast<std::uint64_t>(std::llround(1e6 / hz)) : 0u;
+        }();
+        rate_fallback::frame(m, race, race ? lock_byte(m) : 0u, race ? flash_countdown(m) : 0u, full_period,
+                             display_period);
         original(rt, ctx);
     });
 }

@@ -26,7 +26,10 @@ namespace portablekit::rate_fallback {
 // from the kernel's, prints a line a step, and while stepped to 29.97 Hz holds the lock byte at 0 with the PSP's
 // period (stage 2: the game's own 30-fps cadence; the period of 33366 us under PURE_RATE_FALLBACK=period), putting
 // the byte back at the step up or the race's end, and the countdown the held frames ran negative back to 0.
+// `display_period` is the display's refresh period in us (0 when unknown): a host held down probes the rate up only
+// when its frame's cost less one such period would fit it (a present that waits for a vblank is cost the higher
+// rate might not pay; anything more is not worth the probe's stutter).
 void frame(psprecomp::GuestMemory &mem, bool race, std::uint32_t lock, std::uint32_t countdown,
-           std::uint64_t full_period);
+           std::uint64_t full_period, std::uint64_t display_period);
 
 } // namespace portablekit::rate_fallback
