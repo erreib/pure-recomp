@@ -13,6 +13,8 @@
 # fallback's reading of each measured second, `[pure] race rate second N: speed ... real_ms=R t=T`), each in
 # <out>/<lane>/:
 #   none   no cost: PASS when no `[pure] race rate:` step line and the paced race's median speed is at least SPEED.
+#          A step here is the host, not the code (a build on the machine took the guest from 5 to 13 ms a frame and
+#          stalled it for 974 ms once, 2026-11-10): the run is rerun on a quiet machine.
 #   cost   PURE_TEST_FRAME_COST_MS=COST: one step, 59.94 Hz -> 29.97 Hz, by race clock STEP_BY s (before the race
 #          clock runs counts), after it a median speed of at least SPEED and the game clock within CLOCK_PCT of real
 #          time (the race records' clock against the trace lines' real_ms, from SETTLE s after the step), no step up.
@@ -38,8 +40,9 @@ export PURE_ROOT="$PWD"
 COST=22           # ms a race flip: misses 16.68 ms, holds 33.37 ms
 COST_FROM=6700    # the cost starts here: the race clock has run 3 to 8 s by then (its start flip varies by run; at
                   # 6250 one run stepped at race clock 0.82 s, inside the standing start the bins read)
-OFF_FLIP=6900     # lane off: the cost ends here (about 15 s after it started, at 29.97 Hz)
-SOUND_OFF=7000    # the sound lanes' cost ends here
+OFF_FLIP=7350     # lane off: the cost ends here, 650 flips after it started (about 20 s of race clock: 1.5 s
+                  # at 59.94 Hz to the step, then 29.97 Hz; flips count frames, not vblanks)
+SOUND_OFF=7450    # the sound lanes' cost ends here (750 flips: about 23 s of race clock)
 PACED_FROM=5650   # before the race load (the backend appears at about flip 5700 on this route)
 SPEED=0.97        # the median speed of a held race
 LEGACY_SPEED=0.70
