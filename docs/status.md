@@ -1,7 +1,7 @@
 # Status
 
-Last updated: 2026-10-22 (the macOS 13 and 14 launch crash fixed in the release build; 0.2.0 released; the HD texture pack on both renderers, tasks 099 and 100; the crowd survey, the marshal as a model and its wave, the crowd on the stands at 60 fps, tasks 101 to 105; the skies' engine side, task 106). M1 to M9 done, the Windows bring-up done, the enhancements E2 to E8 and the US
-download packs merged, 0.1.0 released for macOS and Windows on 2026-10-13, 0.2.0 (E8, the sound at 100 Hz) released 2026-10-20. Now: the cleanup the audit of 2026-10-19
+Last updated: 2026-11-19 (0.3.0 prepared on batch/m2: the version, CHANGELOG.md and the README for the release build; tasks 506, 507, 509 and 510 from the rig merged 2026-11-09 and 10; before: the macOS 13 and 14 launch crash fixed, the shield at Display, task 107). M1 to M9 done, the Windows bring-up done, the enhancements E2 to E8 and the US
+download packs merged, 0.1.0 released for macOS and Windows on 2026-10-13, 0.2.0 (E8, the sound at 100 Hz) released 2026-10-20, 0.3.0 prepared 2026-11-19 (not tagged). Now: the cleanup the audit of 2026-10-19
 asked for. How each arc got here, session by session: [docs/history/sessions.md](history/sessions.md) (the state
 before this cut: ["The state before the docs diet"](history/sessions.md#the-state-before-the-docs-diet-2026-10-19-task-092)).
 
@@ -29,7 +29,7 @@ before this cut: ["The state before the docs diet"](history/sessions.md#the-stat
 | E7 | the frontend's resolution (D-018) | done 2026-10-11 (tasks 073, 074); Original by default since 2026-10-12; to be retired once the HD pack's menus draw on both renderers (Erik, 2026-10-20; Next) |
 | E8 | the display rate (D-022) | done 2026-10-15 (tasks 089, 091-display-rate-margin); the rig's 100 Hz sound probe PASSes since 2026-10-19 (task 500), the sink's early-race shape fixed the same day (task 501); the shield effect stepped by time at it (task 107, GitHub issue 2), ten more frame-sized steps found; Erik's ear on a played race owed |
 | DLC | the US download packs (D-005) | done 2026-10-12 (tasks 077-download-packs, 078-download-packs-menu) |
-| R1 | the first public release | done 2026-10-13: v0.1.0 at f31c1be (task 087); 0.2.0 released 2026-10-20: v0.2.0 at 13ac398 (E8, the sink's late rule, patch 0029-windows-file-url; both archives and the sums on the page) |
+| R1 | the first public release | done 2026-10-13: v0.1.0 at f31c1be (task 087); 0.2.0 released 2026-10-20: v0.2.0 at 13ac398 (E8, the sink's late rule, patch 0029-windows-file-url; both archives and the sums on the page); 0.3.0 prepared 2026-11-19 on batch/m2, the tag waiting on the checks in Next |
 | VR | the stereo spike (D-021) | briefed, undispatched (task 088) |
 | HD pack | NR74W's HD texture pack (D-024) | tasks 099 and 100 merged 2026-10-20: the pack draws on both renderers (the race route: 127 images, 594 to 599 MB on the GPU; the menus: 11), zstd 1.5.7 a pinned source download, `tools/sprite_pack.sh --pack DIR [--shell metal]` the check; Erik's eye on the import screen under Metal and on the menus against E7's upscale owed |
 | Crowd | 3D crowd and people models in place of the track-side sprites (D-025) | tasks 102 to 105 merged 2026-10-20: the `models` GE backend, the "Crowds and people" row (Models by default since 105), the pit marshals as Astra's model waving, the grandstands filled with Astra's eight spectators (about 1360 figures a frame on Vineta K), the stands' batches kept across frames and on the GPU so both renderers hold 60 fps with the crowd (Metal render 5.5 to 8.7 ms at 1920x1088); the tools pin the row off. Not in a release (D-027, 2026-10-21): the release presets build with `PURE_MODELS` OFF, no row and no wrapper, until measured below the Mac and the rig. Next for the look: Erik's art direction; for the engine: instancing when the crowd animates |
@@ -217,6 +217,7 @@ after a change that moves or renames a file, a tool or a patch.
 
 ## Next
 
+- **0.3.0** (Erik, 2026-11-19: the shield fix and the HD pack import, issues 2 and 3; everything on batch/m2 ships, 507, 509 and 510 with it). Done: the version, CHANGELOG.md's section (the release page's body; "unreleased" becomes the tag's date), the README for the release build (no Crowds and people or Skies row, D-027; the rate fallback named). Issue 3 was the README on GitHub describing the pack before a release could read it (tasks 099 and 100 merged after v0.2.0). Before the tag: the HD pack on the rig's Windows build (never tried there) and Erik's eye on the title screens' text with the pack (issue 3's complaint) and the import screen under Metal; the shield at 100 Hz on the rig (Vulkan); 507 on the Mac at 60 Hz (steps back up) and at 120 Hz at Display (no step); 510's log from Finder and from Explorer; `tools/bundle.sh --check`, the rig's `tools/bundle_windows.sh --check`, and the macOS 14.6 tester's launch of the new zip. Then Publishing in docs/release.md.
 - The performance audit (2026-11-09, Erik's go): numbers first, then a code read only where they point. Merged
   2026-11-09: [510](tasks/510-release-log-file.md), a run with no console or terminal (the release from
   Explorer or Finder) writes `PureNative.log` (the previous run's kept as `PureNative-previous.log`) to the data folder,

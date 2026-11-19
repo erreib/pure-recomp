@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+The HD texture pack on both platforms, the shield fixed at high refresh rates, and the Mac app on macOS 13 and 14.
+
+- **The HD texture pack works.** 0.2.0 could not read the images in NR74W's HD texture pack (PPSSPP's ZIM format),
+  so an imported pack changed nothing (#3), and the Mac version had no texture pack option at all. The port now
+  reads ZIM as well as PNG, and the Mac draws packs as Windows does: Esc, Video, Import texture pack…, then the folder
+  that holds `textures.ini`. The README's "The HD texture pack" section has the steps. A few screens keep the
+  original art where the pack's download is missing files.
+- **The shield at high refresh rates.** With Display rate on and a display above 60 Hz, a shield pickup often did
+  not show, and a wall contact could leave the shield showing for the rest of the race, on every ship (#2). The
+  effect now runs at the right speed at any refresh rate. Original was never affected.
+- **macOS 13 and 14.** 0.1.0 and 0.2.0 quit at launch on macOS before 15. The app is now built for macOS 13.
+- **Slow motion on slower machines** (#1). When a race cannot keep up with the display, it now lowers its frame
+  rate, to 60 and then 30 fps, instead of running slow, and steps back up when the machine has room; the race keeps
+  real time and the sound plays cleanly. `PURE_RATE_FALLBACK=0` turns it off. On an integrated GPU, Video,
+  Resolution at 1x or 2x instead of Auto keeps the frame rate up.
+- **A log for bug reports.** Opened from Finder or Explorer, the game writes `PureNative.log` to its data folder and
+  keeps the previous run's as `PureNative-previous.log`: your machine, your display and the frame rate each second.
+  Please attach it when you report a problem.
+- **Hangs.** If the game stops drawing for five seconds, the log records what every game thread is waiting on, and
+  the window's close button still works.
+- Not in this release, as before: ad hoc multiplayer and the in-game browser (shown as unavailable); download packs
+  from the EU and JP editions; notarized or signed builds.
+
 ## 0.2.0 (2026-10-20)
 
 The races at your display's refresh rate, and the sound that keeps up with it.
