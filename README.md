@@ -44,12 +44,11 @@ The read-me inside each archive has the details.
   - the picture at your display's resolution instead of 480x272;
   - the view at your window's shape, ultrawide included (Aspect ratio: Fill);
   - Time Trial, Free Play and Zone at 60 fps instead of the PSP's 30, and every race at your display's rate (120 fps
-    on a 120 Hz display);
+    on a 120 Hz display); a race your machine cannot hold at that rate steps down to 60 or 30 fps instead of
+    running in slow motion, and back up when it can;
   - the full-screen flashes smoothed;
   - sharper textures at distance (mipmap detail at the internal resolution);
   - the menu art upscaled (off by default);
-  - the start line's pit marshals and the grandstands' crowd as 3D figures instead of flat pictures (Crowds and
-    people: Models, the default);
   - an HD texture pack, if you download one: the menus, fonts and race art drawn from it on both renderers (below).
 - **Controls**: keyboard with two layouts, PlayStation and Xbox gamepads as themselves, and every key rebindable.
 - **Faithful by default.** The reference is the PSP's own output: the port's checks compare its frames with PPSSPP
@@ -87,8 +86,7 @@ back. The game pauses while it is open, unless you tell the System tab otherwise
   filtering. At the end of the tab, the game's own
   enhancements: **30 fps modes** (60 fps, or the PSP's 30), **Flashes** (smoothed, or the original), **Text and
   sprites** (original, or upscaled), **Texture detail** (enhanced, or the original), **Display rate** (the races at
-  your display's refresh, or the PSP's 60), **Crowds and people** (the original flat figures, or models: the pit
-  marshals and the crowd), **Skies** (the original flat sky, or a 3D sky where the port has one: Vineta K).
+  your display's refresh, or the PSP's 60).
 - **Audio.** Volume, mute, the output device.
 - **Controls.** The connected gamepad, the confirm button (Cross as the bottom button, or the right one), dead
   zones, every binding for the keyboard, mouse and pad, and the classic keyboard-only layout.
