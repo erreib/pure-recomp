@@ -49,9 +49,13 @@ repo's bash tools run there as on macOS; `python3` resolves to a real Python 3.1
   link step fails on `CMAKE_MT-NOTFOUND`.
 - **Vulkan SDK 1.4.363.0** (`winget install KhronosGroup.VulkanSDK`, into `C:\VulkanSDK`): headers, loader and
   `glslangValidator` (the preset points `PORTABLEKIT_GLSLANG` at it). The same 1.4.363 as the Mac's MoltenVK stack.
-- **ccache 4.14.1** (`winget install Ccache.Ccache`): lands under
-  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ccache.Ccache_...\ccache-4.14.1-windows-x86_64` (the winget `Links`
-  alias did not materialise here); `tools/env.sh` puts that directory on PATH.
+- **ccache 4.14.x** (`winget install Ccache.Ccache`): lands under
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ccache.Ccache_...\ccache-4.14.N-windows-x86_64` (the winget `Links`
+  alias did not materialise here); `tools/env.sh` puts the newest such directory on PATH.
+- **Python 3.12** (`winget install Python.Python.3.12`, python.org's build, since the rig's Windows reinstall of
+  2026-11-12; before it the Store's Python answered to `python3`): it ships `python.exe` only, and the Store's
+  `python3` alias in WindowsApps is an empty stub that prints "Python was not found". Copy `python.exe` to
+  `python3.exe` in `%LOCALAPPDATA%\Programs\Python\Python312` once; `tools/env.sh` puts that directory first.
 - **SDL3 3.4.18** (the `SDL3-devel-3.4.18-VC.zip` from libsdl-org's releases) unpacked to
   `<dev>\deps\SDL3-3.4.18`, `<dev>` the folder holding the checkout (the preset's `SDL3_ROOT` is `${sourceDir}/../deps/SDL3-3.4.18`) and the framework copies
   `SDL3.dll` next to the executable.

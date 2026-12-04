@@ -6,8 +6,13 @@ MINGW*|MSYS*)
   # preset (clang-cl); here only the PATH so cmake, ninja (the VS Build Tools' copies), clang-cl and ccache (the
   # winget alias) resolve. No Homebrew, no CC/CXX: clang-cl is not a drop-in `cc`, and FFmpeg comes prebuilt.
   _vs="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools"
-  export PATH="$_vs/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$_vs/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja:/c/Program Files/LLVM/bin:$(cygpath -u "$LOCALAPPDATA")/Microsoft/WinGet/Packages/Ccache.Ccache_Microsoft.Winget.Source_8wekyb3d8bbwe/ccache-4.14.1-windows-x86_64:$PATH"
-  unset _vs
+  _la="$(cygpath -u "$LOCALAPPDATA")"
+  # ccache's winget folder carries its version (4.14.1 before the rig's reinstall of 2026-11-12, 4.14.4 after): the
+  # newest one. Python 3.12 from winget (python.org's build) ships python.exe only; docs/setup.md puts a python3.exe
+  # copy beside it, which this PATH entry puts before the Store's empty python3 alias in WindowsApps.
+  _cc=$(ls -d "$_la"/Microsoft/WinGet/Packages/Ccache.Ccache_*/ccache-*-windows-x86_64 2>/dev/null | sort -V | tail -1)
+  export PATH="$_vs/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$_vs/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja:/c/Program Files/LLVM/bin:${_cc:+$_cc:}$_la/Programs/Python/Python312:$PATH"
+  unset _vs _la _cc
   export VULKAN_SDK="${VULKAN_SDK:-C:/VulkanSDK/1.4.363.0}"
   # Python writes files and stdout in the locale encoding, cp1252 here, which cannot hold every character the game
   # prints (the menu dump's U+0393, the Controls tab's U+25B3). The Mac is UTF-8 everywhere; make Python match.
