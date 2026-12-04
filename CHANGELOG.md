@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-04)
 
 The HD texture pack on both platforms, the shield fixed at high refresh rates, and the Mac app on macOS 13 and 14.
 
