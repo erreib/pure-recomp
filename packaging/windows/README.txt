@@ -22,6 +22,12 @@ beside it. Nothing is installed into Windows. This build is not signed, so
 the first time you start it Windows SmartScreen may say it protected your PC;
 choose "More info", then "Run anyway".
 
+On a Windows 11 PC with Smart App Control on (it can be on after a clean
+install of Windows), Windows blocks the program with no option to run it.
+The only way past that is to turn Smart App Control off (Windows Security,
+App & browser control, Smart App Control settings), and Windows may not let
+you turn it back on without reinstalling.
+
 
 First start: setup
 ------------------

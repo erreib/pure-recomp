@@ -22,6 +22,8 @@ The HD texture pack on both platforms, the shield fixed at high refresh rates, a
   Please attach it when you report a problem.
 - **Hangs.** If the game stops drawing for five seconds, the log records what every game thread is waiting on, and
   the window's close button still works.
+- **Windows 11 with Smart App Control on** blocks the program, which is not signed, with no option to run it, as it
+  did 0.1.0 and 0.2.0. The README's "How to install" and the read-me in the zip say how to get past it.
 - Not in this release, as before: ad hoc multiplayer and the in-game browser (shown as unavailable); download packs
   from the EU and JP editions; notarized or signed builds.
 

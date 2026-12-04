@@ -24,7 +24,10 @@ download contains none of the game: you play it from your own disc image.
 2. **macOS**: unpack and drag `Wipeout Pure` anywhere. The app is signed ad hoc and not notarized, so the first
    launch is refused once; open System Settings, Privacy & Security, and click "Open Anyway" next to the message
    about Wipeout Pure. **Windows**: unpack the zip anywhere and keep the folder together. The build is not signed,
-   so SmartScreen asks once: "More info", then "Run anyway".
+   so SmartScreen asks once: "More info", then "Run anyway". On a Windows 11 PC with Smart App Control on (it can
+   be on after a clean install of Windows), Windows blocks the program with no option to run it. The only way past
+   that is to turn Smart App Control off (Windows Security, App & browser control, Smart App Control settings), and
+   Windows may not let you turn it back on without reinstalling.
 3. Start it. The setup asks for your disc image, checks it, and copies it into the program's data folder (or uses
    it where it is). The game starts; later starts go straight to it.
 
@@ -111,7 +114,8 @@ upload does not hold. With a pack installed, Text and sprites does nothing more 
 
 ## Known issues
 
-- The macOS app is not notarized and the Windows build is not signed (the one-time step above).
+- The macOS app is not notarized and the Windows build is not signed (the one-time step above). On Windows 11 with
+  Smart App Control on, the program is blocked until Smart App Control is turned off (How to install).
 - On Windows the first race on each track can stutter for a moment while the graphics driver compiles its shaders;
   they are cached, so it does not come back.
 - Under the Fill aspect ratio the movies are stretched to the window, and the HUD keeps to the width of a 16:9
